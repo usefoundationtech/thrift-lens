@@ -68,3 +68,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   createServer(handleRequest).listen(process.env.PORT || 3000);
 }
 
+
+export default handleRequest;
