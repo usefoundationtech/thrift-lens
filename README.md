@@ -27,3 +27,5 @@ Thrift Lens uses Google Lens through SerpApi and can also send the same visual c
 - EBAY_ENV defaults to production. Use sandbox with a Sandbox keyset for development tests.
 
 Browse uses application OAuth and searches the U.S. marketplace for used, fixed-price offers that ship to the U.S. The app displays the seller, condition, price, and original listing link. Sandbox offers are labeled and excluded from the camera price range. Direct eBay offers are fetched live and kept out of the shared index and saved search history. If eBay is unavailable, Thrift Lens continues to use Lens.
+
+The Recently sold section opens an eBay Sold Items search for the identified item and links to eBay Product Research. The viewfinder price remains an asking-price range. The app does not receive completed transaction prices from Browse.

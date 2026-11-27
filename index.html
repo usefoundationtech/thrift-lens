@@ -53,6 +53,12 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 #comparison-summary small{color:var(--muted)}
 #amazon-filter{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;color:var(--paper)}
 #amazon-filter input{width:16px;height:16px;accent-color:var(--accent)}
+#sold-comps{padding:14px 0;border-bottom:1px solid var(--line)}
+#sold-comps h3{margin:0 0 6px}
+#sold-comps p{margin:0;color:var(--muted);font-size:13px}
+#sold-links{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
+#sold-links a{display:inline-flex;align-items:center;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:100px;color:var(--paper);font-weight:650;text-decoration:none}
+#sold-links a:first-child{background:var(--accent);color:#202819}
 .comparison-group h3{margin:17px 0 2px;font-size:17px}
 .comparison-group > p{margin:4px 0;color:var(--muted);font-size:13px}
 .comparison-group li{align-items:flex-start}
@@ -79,6 +85,14 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 <footer><p id="status" role="status">Center an item to find visual matches.</p><button class="secondary" id="scan-mode" type="button" aria-label="Auto scan" aria-pressed="true">Auto scan</button><button class="muted" id="sample" hidden>Try demo</button></footer>
 </main>
 <dialog id="results"><header><h2>Compare listings</h2><form method="dialog"><button>Close</button></form></header><div id="comparison-summary"><strong id="comparison-price"></strong><small id="comparison-count"></small><p id="results-origin" hidden></p><label id="amazon-filter" hidden><input id="include-amazon" type="checkbox"> Include Amazon listings</label></div>
+<section id="sold-comps" aria-labelledby="sold-heading" hidden>
+  <h3 id="sold-heading">Recently sold</h3>
+  <p>Check recent eBay sales for this match. Product Research can show accepted Best Offer prices.</p>
+  <div id="sold-links">
+    <a id="ebay-sold-link" target="_blank" rel="noopener noreferrer">View sold listings</a>
+    <a href="https://www.ebay.com/sh/research" target="_blank" rel="noopener noreferrer">eBay Product Research</a>
+  </div>
+</section>
 <section class="comparison-group"><h3>Likely matches</h3><p>Used and resale listings appear first.</p><ul id="list"></ul></section>
 <section class="comparison-group" id="similar-group" hidden><h3>Similar items</h3><p>These may differ in style, size, or version.</p><ul id="similar-list"></ul></section></dialog>
 <dialog id="history"><header><h2>Search history</h2><form method="dialog"><button class="secondary">Close</button></form></header><section id="sharing-settings" hidden><label><input id="share-matches" type="checkbox" aria-describedby="sharing-note"> Contribute to the shared index</label><p id="sharing-note">Save a visual fingerprint and listing results for other testers. Camera images stay out of the index.</p></section><p id="history-empty">Completed searches will appear here.</p><ul id="history-list"></ul></dialog>
@@ -246,6 +260,17 @@ function showMatches(items, hint, foundAt) {
   say(foundAt ? 'Shared results found ' + sharedDate.format(foundAt) : items.length === 1 ? '1 visual match' : items.length + ' visual matches');
 }
 
+function soldSearchLink(item) {
+  if (!item?.title) return undefined;
+  const title = item.title
+    .replace(/\s+[|–—-]\s+(?:ebay|etsy|mercari|amazon(?:\.com)?|poshmark|depop|used|pre[- ]owned)$/i,'')
+    .trim().slice(0,150);
+  if (!title) return undefined;
+  const url = new URL('https://www.ebay.com/sch/i.html');
+  url.search = new URLSearchParams({_nkw:title,LH_Sold:'1',LH_Complete:'1',_sop:'13'});
+  return url.href;
+}
+
 let displayedResults;
 $('include-amazon').onchange = () => {
   if (displayedResults) renderResults(displayedResults.items,displayedResults.foundAt);
@@ -259,6 +284,9 @@ function renderResults(items, foundAt) {
   origin.hidden = !foundAt;
   origin.textContent = foundAt ? 'Shared results found ' + sharedDate.format(foundAt) : '';
   const comparison = compareListings(items);
+  const soldLink = soldSearchLink(comparison.top);
+  $('sold-comps').hidden = !soldLink;
+  if (soldLink) $('ebay-sold-link').href = soldLink;
   const includeAmazon = $('include-amazon').checked;
   const keep = item => includeAmazon || !isAmazon(item);
   const likely = comparison.likely.filter(keep);
