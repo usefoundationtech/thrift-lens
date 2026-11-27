@@ -1,6 +1,6 @@
 # Thrift Lens
 
-A mobile web prototype for visual thrift finds. Open the rear camera, center an item, and hold it steady. The top visual match appears above the center guide. Tap it for the complete results and original listing links. The camera card uses asking prices from likely non-Amazon matches identified as used. The comparison sheet lists used and resale offers first and can optionally include Amazon. History keeps completed searches and their listings in the current browser. Camera frames are not stored in history.
+A mobile web prototype for visual thrift finds. Open the rear camera, center an item, and hold it steady. The top visual match appears above the center guide. Tap it for the complete results and original listing links. The camera card shows recent sold comps when available, with used asking prices as a fallback. The comparison sheet lists used and resale offers first and can optionally include Amazon. History keeps completed searches and their listings in the current browser. Camera frames are not stored in history.
 
 ## Run locally
 
@@ -28,6 +28,6 @@ Thrift Lens uses Google Lens through SerpApi and can also send the same visual c
 
 Browse uses application OAuth and searches the U.S. marketplace for used, fixed-price offers that ship to the U.S. The app displays the seller, condition, price, and original listing link. Sandbox offers are labeled and excluded from the camera price range. Direct eBay offers are fetched live and kept out of the shared index and saved search history. If eBay is unavailable, Thrift Lens continues to use Lens.
 
-The Recently sold section opens an eBay Sold Items search for the identified item and links to eBay Product Research. The viewfinder price remains an asking-price range. The app does not receive completed transaction prices from Browse.
+The Recently sold section opens an eBay Sold Items search for the identified item and links to eBay Product Research. The viewfinder labels sold prices and asking prices separately. The app does not receive completed transaction prices from Browse.
 
-To show sold comps in the comparison sheet, set COMPSAPI_KEY in the Vercel Preview environment and redeploy. The app requests U.S. used sales when the comparison sheet opens, and shows the range, median, and count of comparable single-unit sales in the last 90 days. It uses the transaction price, including accepted Best Offers where identified by CompsAPI. The camera card remains an asking-price range.
+To show sold comps in the comparison sheet, set COMPSAPI_KEY in the Vercel Preview environment and redeploy. The app requests U.S. used sales after identifying a visual match, and shows the range, median, and count of comparable single-unit sales in the last 90 days. It uses the transaction price, including accepted Best Offers where identified by CompsAPI. The camera card shows the median, range, and sale count as soon as they are available.

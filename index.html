@@ -29,14 +29,15 @@ video{width:100%;height:100%;position:absolute;object-fit:cover;inset:0}
 #match::after{content:'›';position:absolute;right:16px;top:50%;transform:translateY(-50%);font-size:28px}
 .match-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.2}
 #match small{display:block;margin-top:4px;color:#3a5231;font-size:12px}
-#scan-mode{flex-shrink:0;font-size:13px;min-width:108px}
+#scan-mode,#view-matches{flex-shrink:0;font-size:13px;min-width:108px}
 #tap-surface{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;border-radius:0;background:transparent;touch-action:manipulation}
 #scan-outline{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 0 6px #dbf5987a);animation:trace-in .22s ease-out}
 @keyframes trace-in{from{opacity:.25}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){#scan-outline{animation:none}}
 #tap-marker{position:absolute;pointer-events:none;width:40px;height:40px;border:2px solid var(--accent);border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 5px #10181566}
 #status{margin:0;color:var(--muted);font-size:13px;line-height:1.35}
-footer{min-height:32px;padding:0 4px}
+footer{min-height:32px;padding:0 4px;flex-wrap:wrap}
+footer #status{flex:1 1 110px}
 dialog{position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,640px);max-width:none;max-height:82dvh;overflow:auto;border:1px solid var(--line);border-bottom:0;border-radius:26px 26px 0 0;background:var(--panel);color:var(--paper);padding:0 18px max(env(safe-area-inset-bottom),18px);box-shadow:0 -22px 80px #0008}
 dialog::backdrop{background:#080e0bbb;backdrop-filter:blur(4px)}
 dialog header{position:sticky;top:0;z-index:1;background:inherit;padding:16px 0 12px;border-bottom:1px solid var(--line)}
@@ -86,7 +87,7 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 <div id="tap-marker" aria-hidden="true" hidden></div>
 <button id="match" hidden></button>
 </section>
-<footer><p id="status" role="status">Center an item to find visual matches.</p><button class="secondary" id="scan-mode" type="button" aria-label="Auto scan" aria-pressed="true">Auto scan</button><button class="muted" id="sample" hidden>Try demo</button></footer>
+<footer><p id="status" role="status">Center an item to find visual matches.</p><button class="secondary" id="view-matches" hidden>View matches</button><button class="secondary" id="scan-mode" type="button" aria-label="Auto scan" aria-pressed="true">Auto scan</button><button class="muted" id="sample" hidden>Try demo</button></footer>
 </main>
 <dialog id="results"><header><h2>Compare listings</h2><form method="dialog"><button>Close</button></form></header><div id="comparison-summary"><strong id="comparison-price"></strong><small id="comparison-count"></small><p id="results-origin" hidden></p><label id="amazon-filter" hidden><input id="include-amazon" type="checkbox"> Include Amazon listings</label></div>
 <section id="sold-comps" aria-labelledby="sold-heading" hidden>
@@ -103,7 +104,8 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
   </div>
 </section>
 <section class="comparison-group"><h3>Likely matches</h3><p>Used and resale listings appear first.</p><ul id="list"></ul></section>
-<section class="comparison-group" id="similar-group" hidden><h3>Similar items</h3><p>These may differ in style, size, or version.</p><ul id="similar-list"></ul></section></dialog>
+<section class="comparison-group" id="similar-group" hidden><h3>Similar items</h3><p>These may differ in style, size, or version.</p><ul id="similar-list"></ul></section>
+<section class="comparison-group" id="unpriced-group" hidden><h3>Listings without a price</h3><ul id="unpriced-list"></ul></section></dialog>
 <dialog id="history"><header><h2>Search history</h2><form method="dialog"><button class="secondary">Close</button></form></header><section id="sharing-settings" hidden><label><input id="share-matches" type="checkbox" aria-describedby="sharing-note"> Contribute to the shared index</label><p id="sharing-note">Save a visual fingerprint and listing results for other testers. Camera images stay out of the index.</p></section><p id="history-empty">Completed searches will appear here.</p><ul id="history-list"></ul></dialog>
 <script>
 const $ = id => document.getElementById(id);
@@ -248,25 +250,52 @@ function compareListings(items) {
     const group = index === 0 || likelySame(first,titleFeatures(item.title)) ? likely : similar;
     group.push(item);
   }
-  likely.sort((a,b) => listingPriority(a)-listingPriority(b) || priceValue(a)-priceValue(b));
-  similar.sort((a,b) => listingPriority(a)-listingPriority(b));
-  return {likely,similar,range:usedPriceRange(likely),top:likely[0] ?? anchor};
+  const priced = item => Number.isFinite(priceValue(item));
+  const listingOrder = (a,b) => Number(priced(b))-Number(priced(a)) || listingPriority(a)-listingPriority(b) || priceValue(a)-priceValue(b);
+  likely.sort(listingOrder);
+  similar.sort(listingOrder);
+  const top = likely.find(item => priced(item) && !isAmazon(item) && !item.sandbox) ?? anchor;
+  return {likely,similar,range:usedPriceRange(likely),top};
 }
 
+function soldPriceRange(data) {
+  return data.low === data.high ? formatUsd.format(data.low) : formatUsd.format(data.low) + '–' + formatUsd.format(data.high);
+}
+
+let cardRevision = 0;
 function showMatches(items, hint, foundAt) {
   if (!items.length) {
     say(hint || 'No U.S. visual matches. Try another angle.');
     return;
   }
+  const revision = ++cardRevision;
   const {range,top} = compareListings(items);
-  const detail = document.createElement('small');
-  detail.textContent = (foundAt ? 'Shared match' : 'Likely match') + ' · ' + (range ? range + ' used asking' : 'Used price unavailable');
-  const title = document.createElement('span');
-  title.className = 'match-title';
-  title.textContent = top.title;
-  match.replaceChildren(title, detail);
-  match.hidden = false;
+  const query = soldQuery(top);
+  const showCard = price => {
+    const title = document.createElement('span');
+    title.className = 'match-title';
+    title.textContent = top.title;
+    const detail = document.createElement('small');
+    detail.textContent = price;
+    match.replaceChildren(title,detail);
+    match.hidden = false;
+    $('view-matches').hidden = true;
+  };
+  match.hidden = true;
+  $('view-matches').hidden = false;
+  if (range) showCard(range + ' used asking');
   say(foundAt ? 'Shared results found ' + sharedDate.format(foundAt) : items.length === 1 ? '1 visual match' : items.length + ' visual matches');
+  if (!query || !soldCompsConfigured) return;
+  if (!range) say('Checking recent sold prices…');
+  getSoldComps(query).then(data => {
+    if (cardRevision !== revision) return;
+    if (data.count) {
+      showCard(formatUsd.format(data.median) + ' median sold · ' + soldPriceRange(data) + ' range · ' + data.count + (data.count === 1 ? ' sale' : ' sales'));
+      say('Used sales in the last 90 days');
+    } else if (!range) say('No comparable used prices. You can still view matches.');
+  }).catch(() => {
+    if (cardRevision === revision && !range) say('Sold prices unavailable. You can still view matches.');
+  });
 }
 
 function soldQuery(item) {
@@ -287,16 +316,7 @@ const soldLookupCache = new Map();
 let soldCompsConfigured = false;
 let shownSoldQuery;
 
-function updateSoldComps(query) {
-  if (shownSoldQuery === query) return;
-  shownSoldQuery = query;
-  $('sold-metrics').hidden = true;
-  const status = $('sold-status');
-  if (!query || !soldCompsConfigured) {
-    status.textContent = 'Check recent eBay sales for this match. Product Research can show accepted Best Offer prices.';
-    return;
-  }
-  status.textContent = 'Checking the last 90 days of U.S. sales…';
+function getSoldComps(query) {
   let lookup = soldLookupCache.get(query);
   if (!lookup || lookup.expiresAt <= Date.now()) {
     if (soldLookupCache.size >= 16) soldLookupCache.delete(soldLookupCache.keys().next().value);
@@ -308,14 +328,30 @@ function updateSoldComps(query) {
     lookup = {expiresAt:Date.now()+5*60*1000,result};
     soldLookupCache.set(query,lookup);
   }
-  lookup.result.then(data => {
+  return lookup.result.catch(error => {
+    if (soldLookupCache.get(query) === lookup) soldLookupCache.delete(query);
+    throw error;
+  });
+}
+
+function updateSoldComps(query) {
+  if (shownSoldQuery === query) return;
+  shownSoldQuery = query;
+  $('sold-metrics').hidden = true;
+  const status = $('sold-status');
+  if (!query || !soldCompsConfigured) {
+    status.textContent = 'Check recent eBay sales for this match. Product Research can show accepted Best Offer prices.';
+    return;
+  }
+  status.textContent = 'Checking the last 90 days of U.S. sales…';
+  getSoldComps(query).then(data => {
     if (shownSoldQuery !== query) return;
     if (!data.count) {
       status.textContent = 'No comparable used sales found in the last 90 days.';
       return;
     }
     $('sold-median').textContent = formatUsd.format(data.median);
-    $('sold-range').textContent = data.low === data.high ? formatUsd.format(data.low) : formatUsd.format(data.low) + '–' + formatUsd.format(data.high);
+    $('sold-range').textContent = soldPriceRange(data);
     $('sold-count').textContent = data.count;
     $('sold-metrics').hidden = false;
     const notes = ['Last 90 days · U.S. used sales · item price before shipping'];
@@ -323,7 +359,6 @@ function updateSoldComps(query) {
     if (data.partial) notes.push('Based on the most recent results');
     status.textContent = notes.join(' · ');
   }).catch(() => {
-    if (soldLookupCache.get(query) === lookup) soldLookupCache.delete(query);
     if (shownSoldQuery === query) status.textContent = 'Sold prices are temporarily unavailable. Try the links below.';
   });
 }
@@ -347,14 +382,18 @@ function renderResults(items, foundAt) {
   updateSoldComps(query);
   const includeAmazon = $('include-amazon').checked;
   const keep = item => includeAmazon || !isAmazon(item);
-  const likely = comparison.likely.filter(keep);
-  const similar = comparison.similar.filter(keep);
+  const priced = item => Number.isFinite(priceValue(item));
+  const likely = comparison.likely.filter(item => keep(item) && priced(item));
+  const similar = comparison.similar.filter(item => keep(item) && priced(item));
+  const unpriced = [...comparison.likely,...comparison.similar].filter(item => keep(item) && !priced(item));
   const {range} = comparison;
   $('comparison-price').textContent = range ? range + ' used asking' : 'Used price unavailable';
-  $('comparison-count').textContent = likely.length === 1 ? '1 likely match' : likely.length ? likely.length + ' likely matches' : 'No likely matches outside Amazon';
+  $('comparison-count').textContent = likely.length === 1 ? '1 likely match' : likely.length ? likely.length + ' likely matches' : 'No priced likely matches';
   $('list').replaceChildren(...likely.map(listingRow));
   $('similar-group').hidden = similar.length === 0;
   $('similar-list').replaceChildren(...similar.map(listingRow));
+  $('unpriced-group').hidden = !unpriced.length;
+  $('unpriced-list').replaceChildren(...unpriced.map(listingRow));
 }
 
 function listingRow(item) {
@@ -393,7 +432,7 @@ function listingRow(item) {
   return row;
 }
 let currentMatches = [], currentFoundAt;
-match.onclick = () => {
+match.onclick = $('view-matches').onclick = () => {
   renderResults(currentMatches,currentFoundAt);
   results.showModal();
 };
@@ -443,6 +482,7 @@ function difference(first, second) {
 }
 
 async function search(currentSession, signature, hint, cropAspect) {
+  cardRevision++;
   lookup?.abort();
   const controller = new AbortController();
   lookup = controller;
@@ -499,15 +539,37 @@ function signatureFor(crop, source = video) {
   return comparisonContext.getImageData(0,0,comparison.width,comparison.height).data;
 }
 
-function prepareUpload(crop, source = video) {
+const maskCanvas = document.createElement('canvas');
+const maskContext = maskCanvas.getContext('2d');
+
+function prepareUpload(crop, source = video, object) {
   const width = crop[2], height = crop[3];
   const cropScale = Math.min(1,maxCropEdge/Math.max(width,height));
   canvas.width = Math.max(1,Math.round(width*cropScale));
   canvas.height = Math.max(1,Math.round(height*cropScale));
   context.drawImage(source,...crop,0,0,canvas.width,canvas.height);
+  if (!object) return;
+  const {component,width:maskWidth,height:maskHeight} = object;
+  maskCanvas.width = maskWidth;
+  maskCanvas.height = maskHeight;
+  const mask = maskContext.createImageData(maskWidth,maskHeight);
+  for (let i = 0; i < component.length; i++) {
+    const column = i%maskWidth;
+    const foreground = component[i] || component[i-maskWidth] || component[i+maskWidth] ||
+      (column > 0 && component[i-1]) || (column < maskWidth-1 && component[i+1]);
+    mask.data[i*4+3] = foreground ? 255 : 38;
+  }
+  maskContext.putImageData(mask,0,0);
+  const maskCrop = crop.map((value,index) => value * (index%2 ? maskHeight/source.height : maskWidth/source.width));
+  context.globalCompositeOperation = 'destination-in';
+  context.drawImage(maskCanvas,...maskCrop,0,0,canvas.width,canvas.height);
+  context.globalCompositeOperation = 'destination-over';
+  context.fillStyle = '#eeeeec';
+  context.fillRect(0,0,canvas.width,canvas.height);
+  context.globalCompositeOperation = 'source-over';
 }
 
-function scanCrop(crop, signature, hint, source = video) {
+function scanCrop(crop, signature, hint, source = video, object) {
   const cropAspect = crop[2]/crop[3];
   const sameView = entry => entry && Math.abs(Math.log(cropAspect/entry.cropAspect)) < .12 &&
     difference(entry.signature,signature) < 5;
@@ -522,7 +584,7 @@ function scanCrop(crop, signature, hint, source = video) {
     saveHistory(cached.matches,cached.foundAt);
     return;
   }
-  prepareUpload(crop,source);
+  prepareUpload(crop,source,object);
   search(session,signature,hint,cropAspect);
 }
 
@@ -645,6 +707,7 @@ function updateMode() {
 
 modeButton.onclick = () => {
   autoScan = !autoScan;
+  cardRevision++;
   try { localStorage.setItem('thrift-lens-mode',autoScan ? 'auto' : 'tap'); } catch {}
   session++;
   lookup?.abort();
@@ -700,7 +763,7 @@ tapSurface.onclick = async event => {
   ];
   const crop = object ? object.bounds.map((value,index) => value * (index%2 ? detection.height/object.height : detection.width/object.width)) : fallback;
   const pixels = signatureFor(crop,detection);
-  scanCrop(crop,pixels,object ? undefined : framingHint(pixels,x,y),detection);
+  scanCrop(crop,pixels,object ? undefined : framingHint(pixels,x,y),detection,object);
 };
 updateMode();
 if (!autoScan) void loadSegmenter();
@@ -726,6 +789,8 @@ setInterval(() => {
 
 function stopCamera() {
   session++;
+  cardRevision++;
+  $('view-matches').hidden = true;
   lookup?.abort();
   retryAfter = 0;
   stream?.getTracks().forEach(track => track.stop());
@@ -779,6 +844,7 @@ results.addEventListener('close',() => { shownSoldQuery = undefined; });
 window.addEventListener('pagehide',stopCamera);
 fetch('/status').then(response => response.json()).then(config => {
   soldCompsConfigured = Boolean(config.soldCompsConfigured);
+  if (soldCompsConfigured && currentMatches.length && !lookup) showMatches(currentMatches,undefined,currentFoundAt);
   if (soldCompsConfigured && displayedResults) {
     shownSoldQuery = undefined;
     updateSoldComps(soldQuery(compareListings(displayedResults.items).top));
