@@ -19,16 +19,17 @@ async function request(url, options) {
 }
 
 export async function handleRequest(req,res) {
+  const pathname = new URL(req.url, 'http://localhost').pathname;
   const json = (status, value) => {
     res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'});
     res.end(JSON.stringify(value));
   };
-  if (req.method === 'GET' && req.url === '/') {
+  if (req.method === 'GET' && pathname === '/') {
     res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'});
     return res.end(page);
   }
-  if (req.method === 'GET' && req.url === '/status') return json(200,{demo,ready:demo || Boolean(key)});
-  if (req.method !== 'POST' || req.url !== '/match') return json(404,{error:'Page not found.'});
+  if (req.method === 'GET' && pathname === '/status') return json(200,{demo,ready:demo || Boolean(key)});
+  if (req.method !== 'POST' || pathname !== '/match') return json(404,{error:'Page not found.'});
   if (!demo && !key) return json(503,{error:'Live search needs a SerpApi key.'});
   if (req.headers['content-type'] !== 'image/jpeg') return json(415,{error:'Expected a JPEG crop.'});
   while (recent.length && Date.now()-recent[0]>60000) recent.shift();
