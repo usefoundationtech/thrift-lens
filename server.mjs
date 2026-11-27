@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {francAll} from 'franc-min';
 import {waitUntil} from '@vercel/functions';
+import {lookupSoldComps,soldCompsEnabled} from './sold-comps.mjs';
 import {ebayEnabled,mergeEbayListings,searchEbayByImage} from './ebay.mjs';
 import {fingerprint,findSharedMatch,readIndex,saveSharedMatch,sharedIndexEnabled} from './shared-index.mjs';
 const page = await readFile(new URL('./index.html', import.meta.url));
@@ -78,11 +79,15 @@ export async function handleRequest(req,res) {
     return res.end(page);
   }
   if (req.method === 'GET' && pathname === '/status') {
-    const status = {demo,ready:demo || Boolean(key) || ebayEnabled,sharedIndex:!demo && sharedIndexEnabled,ebayConfigured:!demo && ebayEnabled};
+    const status = {demo,ready:demo || Boolean(key) || ebayEnabled,sharedIndex:!demo && sharedIndexEnabled,ebayConfigured:!demo && ebayEnabled,soldCompsConfigured:!demo && soldCompsEnabled};
     if (status.sharedIndex && searchParams.get('check') === 'index') {
       status.indexReachable = await readIndex(AbortSignal.timeout(1800)).then(() => true, () => false);
     }
     return json(200,status);
+  }
+  if (req.method === 'GET' && pathname === '/sold-comps' && !demo) {
+    const {status,body} = await lookupSoldComps(searchParams.get('q'));
+    return json(status,body);
   }
   if (req.method !== 'POST' || pathname !== '/match') return json(404,{error:'Page not found.'});
   if (req.headers['content-type'] !== 'image/jpeg') return json(415,{error:'Expected a JPEG crop.'});

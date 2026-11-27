@@ -56,6 +56,10 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 #sold-comps{padding:14px 0;border-bottom:1px solid var(--line)}
 #sold-comps h3{margin:0 0 6px}
 #sold-comps p{margin:0;color:var(--muted);font-size:13px}
+#sold-metrics{display:grid;grid-template-columns:1fr 1.25fr .6fr;gap:10px;margin:10px 0}
+#sold-metrics div{min-width:0}
+#sold-metrics dt{color:var(--muted);font-size:12px}
+#sold-metrics dd{margin:4px 0 0;font-weight:700;font-size:clamp(12px,3.8vw,18px);font-variant-numeric:tabular-nums}
 #sold-links{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
 #sold-links a{display:inline-flex;align-items:center;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:100px;color:var(--paper);font-weight:650;text-decoration:none}
 #sold-links a:first-child{background:var(--accent);color:#202819}
@@ -87,7 +91,12 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 <dialog id="results"><header><h2>Compare listings</h2><form method="dialog"><button>Close</button></form></header><div id="comparison-summary"><strong id="comparison-price"></strong><small id="comparison-count"></small><p id="results-origin" hidden></p><label id="amazon-filter" hidden><input id="include-amazon" type="checkbox"> Include Amazon listings</label></div>
 <section id="sold-comps" aria-labelledby="sold-heading" hidden>
   <h3 id="sold-heading">Recently sold</h3>
-  <p>Check recent eBay sales for this match. Product Research can show accepted Best Offer prices.</p>
+  <dl id="sold-metrics" hidden>
+    <div><dt>Median</dt><dd id="sold-median"></dd></div>
+    <div><dt>Sold range</dt><dd id="sold-range"></dd></div>
+    <div><dt>Sales</dt><dd id="sold-count"></dd></div>
+  </dl>
+  <p id="sold-status" role="status"></p>
   <div id="sold-links">
     <a id="ebay-sold-link" target="_blank" rel="noopener noreferrer">View sold listings</a>
     <a href="https://www.ebay.com/sh/research" target="_blank" rel="noopener noreferrer">eBay Product Research</a>
@@ -260,15 +269,63 @@ function showMatches(items, hint, foundAt) {
   say(foundAt ? 'Shared results found ' + sharedDate.format(foundAt) : items.length === 1 ? '1 visual match' : items.length + ' visual matches');
 }
 
-function soldSearchLink(item) {
+function soldQuery(item) {
   if (!item?.title) return undefined;
   const title = item.title
     .replace(/\s+[|–—-]\s+(?:ebay|etsy|mercari|amazon(?:\.com)?|poshmark|depop|used|pre[- ]owned)$/i,'')
     .trim().slice(0,150);
-  if (!title) return undefined;
+  return title || undefined;
+}
+
+function soldSearchLink(title) {
   const url = new URL('https://www.ebay.com/sch/i.html');
   url.search = new URLSearchParams({_nkw:title,LH_Sold:'1',LH_Complete:'1',_sop:'13'});
   return url.href;
+}
+
+const soldLookupCache = new Map();
+let soldCompsConfigured = false;
+let shownSoldQuery;
+
+function updateSoldComps(query) {
+  if (shownSoldQuery === query) return;
+  shownSoldQuery = query;
+  $('sold-metrics').hidden = true;
+  const status = $('sold-status');
+  if (!query || !soldCompsConfigured) {
+    status.textContent = 'Check recent eBay sales for this match. Product Research can show accepted Best Offer prices.';
+    return;
+  }
+  status.textContent = 'Checking the last 90 days of U.S. sales…';
+  let lookup = soldLookupCache.get(query);
+  if (!lookup || lookup.expiresAt <= Date.now()) {
+    if (soldLookupCache.size >= 16) soldLookupCache.delete(soldLookupCache.keys().next().value);
+    const result = fetch('/sold-comps?'+new URLSearchParams({q:query})).then(async response => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      return data;
+    });
+    lookup = {expiresAt:Date.now()+5*60*1000,result};
+    soldLookupCache.set(query,lookup);
+  }
+  lookup.result.then(data => {
+    if (shownSoldQuery !== query) return;
+    if (!data.count) {
+      status.textContent = 'No comparable used sales found in the last 90 days.';
+      return;
+    }
+    $('sold-median').textContent = formatUsd.format(data.median);
+    $('sold-range').textContent = data.low === data.high ? formatUsd.format(data.low) : formatUsd.format(data.low) + '–' + formatUsd.format(data.high);
+    $('sold-count').textContent = data.count;
+    $('sold-metrics').hidden = false;
+    const notes = ['Last 90 days · U.S. used sales · item price before shipping'];
+    if (data.bestOfferCount) notes.push(data.bestOfferCount + ' accepted Best Offer' + (data.bestOfferCount === 1 ? '' : 's'));
+    if (data.partial) notes.push('Based on the most recent results');
+    status.textContent = notes.join(' · ');
+  }).catch(() => {
+    if (soldLookupCache.get(query) === lookup) soldLookupCache.delete(query);
+    if (shownSoldQuery === query) status.textContent = 'Sold prices are temporarily unavailable. Try the links below.';
+  });
 }
 
 let displayedResults;
@@ -284,9 +341,10 @@ function renderResults(items, foundAt) {
   origin.hidden = !foundAt;
   origin.textContent = foundAt ? 'Shared results found ' + sharedDate.format(foundAt) : '';
   const comparison = compareListings(items);
-  const soldLink = soldSearchLink(comparison.top);
-  $('sold-comps').hidden = !soldLink;
-  if (soldLink) $('ebay-sold-link').href = soldLink;
+  const query = soldQuery(comparison.top);
+  $('sold-comps').hidden = !query;
+  if (query) $('ebay-sold-link').href = soldSearchLink(query);
+  updateSoldComps(query);
   const includeAmazon = $('include-amazon').checked;
   const keep = item => includeAmazon || !isAmazon(item);
   const likely = comparison.likely.filter(keep);
@@ -717,8 +775,14 @@ camera.onclick = async () => {
     camera.disabled = false;
   }
 };
+results.addEventListener('close',() => { shownSoldQuery = undefined; });
 window.addEventListener('pagehide',stopCamera);
 fetch('/status').then(response => response.json()).then(config => {
+  soldCompsConfigured = Boolean(config.soldCompsConfigured);
+  if (soldCompsConfigured && displayedResults) {
+    shownSoldQuery = undefined;
+    updateSoldComps(soldQuery(compareListings(displayedResults.items).top));
+  }
   $('sharing-settings').hidden = !config.sharedIndex;
   if (!config.demo) return;
   $('sample').hidden = false;
