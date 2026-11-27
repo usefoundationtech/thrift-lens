@@ -21,20 +21,20 @@
 const $ = id => document.getElementById(id);
 const video = $('video'), camera = $('camera'), match = $('match'), results = $('results');
 const canvas = document.createElement('canvas');
-canvas.width = 480;
-canvas.height = 360;
+const maxCropEdge = 384;
 const context = canvas.getContext('2d', {willReadFrequently:true});
 const comparison = document.createElement('canvas');
 comparison.width = 20;
 comparison.height = 15;
 const comparisonContext = comparison.getContext('2d', {willReadFrequently:true});
-let stream, opening = false, session = 0, prior, searched, stable = 0, busy = false, retryAfter = 0;
+let stream, opening = false, session = 0, prior, searched, stable = 0, lookup, retryAfter = 0;
 const say = message => { $('status').textContent = message; };
 const isHttps = value => typeof value === 'string' && value.startsWith('https://');
 
 function showMatches(items) {
   if (!items.length) {
-    say('No visual matches. Try another angle.');
+    match.hidden = true;
+    say('No U.S. visual matches. Try another angle.');
     return;
   }
   const top = items[0];
@@ -79,23 +79,26 @@ function difference(first, second) {
 }
 
 async function search(currentSession) {
-  busy = true;
+  lookup?.abort();
+  const controller = new AbortController();
+  lookup = controller;
+  if (!match.hidden) match.querySelector('small').textContent = 'Previous match';
   say('Finding visual matches…');
   try {
-    const crop = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',.82));
+    const crop = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',.74));
     if (!crop) throw new Error('Could not read the camera frame.');
-    const response = await fetch('/match',{method:'POST',headers:{'Content-Type':'image/jpeg'},body:crop});
+    const response = await fetch('/match',{method:'POST',headers:{'Content-Type':'image/jpeg'},body:crop,signal:controller.signal});
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
-    if (session === currentSession && (!stream || difference(searched, prior) < 16)) showMatches(data.matches);
+    if (lookup === controller && session === currentSession) showMatches(data.matches);
   } catch (error) {
-    if (session === currentSession) {
+    if (!controller.signal.aborted && session === currentSession) {
       retryAfter = Date.now() + 10000;
       searched = undefined;
       say(error.message);
     }
   } finally {
-    busy = false;
+    if (lookup === controller) lookup = undefined;
   }
 }
 
@@ -104,23 +107,26 @@ setInterval(() => {
   const box = $('view').getBoundingClientRect();
   const scale = Math.max(box.width/video.videoWidth,box.height/video.videoHeight);
   const width = box.width*.62/scale, height = box.height*.47/scale;
-  context.drawImage(video,(video.videoWidth-width)/2,(video.videoHeight-height)/2,width,height,0,0,480,360);
-  comparisonContext.drawImage(canvas,0,0,20,15);
+  const left = (video.videoWidth-width)/2;
+  const top = (video.videoHeight-height)/2 + box.height*.015/scale;
+  comparisonContext.drawImage(video,left,top,width,height,0,0,20,15);
   const pixels = comparisonContext.getImageData(0,0,20,15).data;
   stable = difference(prior,pixels) < 6 ? stable+1 : 0;
   prior = pixels;
-  if (searched && difference(searched,pixels) >= 16 && !match.hidden) {
-    match.hidden = true;
-    say('Hold the next item steady.');
-  }
-  if (!busy && stable >= 3 && difference(searched,pixels) >= 16 && Date.now() >= retryAfter) {
+  if (stable >= 3 && difference(searched,pixels) >= 20 && Date.now() >= retryAfter) {
+    const cropScale = Math.min(1, maxCropEdge/Math.max(width,height));
+    canvas.width = Math.max(1,Math.round(width*cropScale));
+    canvas.height = Math.max(1,Math.round(height*cropScale));
+    context.drawImage(video,left,top,width,height,0,0,canvas.width,canvas.height);
     searched = pixels;
     search(session);
   }
-},250);
+},125);
 
 function stopCamera() {
   session++;
+  lookup?.abort();
+  retryAfter = 0;
   stream?.getTracks().forEach(track => track.stop());
   stream = undefined;
   video.srcObject = null;
@@ -168,9 +174,10 @@ fetch('/status').then(response => response.json()).then(config => {
   if (!config.demo) return;
   $('sample').hidden = false;
   $('sample').onclick = () => {
-    if (busy) return;
+    if (lookup || stream) return;
+    canvas.width = canvas.height = maxCropEdge;
     context.fillStyle = '#344330';
-    context.fillRect(0,0,480,360);
+    context.fillRect(0,0,canvas.width,canvas.height);
     search(session);
   };
 }).catch(() => say('Could not connect to visual search.'));

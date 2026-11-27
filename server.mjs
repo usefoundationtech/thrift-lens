@@ -1,6 +1,7 @@
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
+import {francAll} from 'franc-min';
 const page = await readFile(new URL('./index.html', import.meta.url));
 const key = process.env.SERPAPI_KEY;
 const demo = process.env.DEMO === '1';
@@ -11,8 +12,34 @@ const samples = [
 const recent = [];
 let active = 0;
 
-async function request(url, options) {
-  const response = await fetch(url, {...options, signal:AbortSignal.timeout(15000)});
+const usd = new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'});
+const dollarPrice = /^(?:US\s*\$|USD\s*|\$)?\s*(\d[\d,]*(?:\.\d{1,2})?)\s*(?:USD)?\s*\*?$/i;
+
+function localizeMatches(items) {
+  return items.flatMap(item => {
+    if (typeof item.title !== 'string' || !item.title.trim()) return [];
+    const [[language, score], [, runnerUp] = []] = francAll(item.title, {minLength: 25});
+    if (language !== 'eng' && language !== 'und' && (runnerUp === undefined || score - runnerUp > .06)) return [];
+
+    let price;
+    if (item.price) {
+      const currency = item.price.currency?.trim().toUpperCase();
+      const value = item.price.value?.trim() ?? '';
+      const amount = value.match(dollarPrice);
+      const explicitUsd = currency === 'USD' || currency === 'US$' || /^(?:US\s*\$|USD\b)|\bUSD\s*\*?$/i.test(value);
+      // The U.S. feed can use a bare dollar sign for dollar-denominated offers.
+      if (!amount || (!explicitUsd && (currency !== '$' || !value.startsWith('$')))) return [];
+      if (currency && !['USD','US$','$'].includes(currency)) return [];
+      const number = Number(amount[1].replaceAll(',',''));
+      if (!Number.isFinite(number)) return [];
+      price = usd.format(number);
+    }
+    return [{title:item.title, source:item.source, price, link:item.link, image:item.thumbnail}];
+  });
+}
+
+async function request(url, options, signal) {
+  const response = await fetch(url, {...options, signal});
   const data = await response.json();
   if (!response.ok || data.error) throw new Error('Provider request failed');
   return data;
@@ -36,6 +63,9 @@ export async function handleRequest(req,res) {
   if (active >= 2 || recent.length >= 12) return json(429,{error:'Search limit reached. Try again shortly.'});
   recent.push(Date.now());
   active++;
+  const disconnected = new AbortController();
+  res.once('close', () => disconnected.abort());
+  const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(20000)]);
   try {
     const chunks = [];
     let size = 0;
@@ -50,16 +80,17 @@ export async function handleRequest(req,res) {
     const form = new FormData();
     form.set('api_key',key);
     form.set('image',new Blob([image],{type:'image/jpeg'}),'item.jpg');
-    const upload = await request('https://serpapi.com/image',{method:'POST',body:form});
+    const uploadStarted = performance.now();
+    const upload = await request('https://serpapi.com/image',{method:'POST',body:form},signal);
+    const searchStarted = performance.now();
     if (!upload.image_id) throw new Error('Upload failed');
-    const query = new URLSearchParams({engine:'google_lens',type:'visual_matches',image_id:upload.image_id,api_key:key});
-    const result = await request('https://serpapi.com/search.json?'+query);
-    const matches = (result.visual_matches ?? []).filter(item => item.title).map(item => ({
-      title:item.title, source:item.source, price:item.price?.value, link:item.link, image:item.thumbnail
-    }));
-    json(200,{matches});
+    const query = new URLSearchParams({engine:'google_lens',type:'visual_matches',hl:'en',country:'us',image_id:upload.image_id,api_key:key});
+    const result = await request('https://serpapi.com/search.json?'+query,undefined,signal);
+    const searchFinished = performance.now();
+    res.setHeader('Server-Timing', 'image-upload;dur=' + Math.round(searchStarted-uploadStarted) + ', lens;dur=' + Math.round(searchFinished-searchStarted));
+    json(200,{matches:localizeMatches(result.visual_matches ?? [])});
   } catch {
-    json(502,{error:'Visual search is temporarily unavailable.'});
+    if (!res.destroyed) json(502,{error:'Visual search is temporarily unavailable.'});
   } finally {
     active--;
   }
@@ -69,5 +100,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   createServer(handleRequest).listen(process.env.PORT || 3000);
 }
 
-
 export default handleRequest;
+

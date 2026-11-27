@@ -1,1 +1,11 @@
-{"name":"thrift-lens","private":true,"type":"module","scripts":{"start":"node --env-file-if-exists=.env server.mjs"}}
+{
+  "name": "thrift-lens",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.mjs"
+  },
+  "dependencies": {
+    "franc-min": "6.2.0"
+  }
+}
