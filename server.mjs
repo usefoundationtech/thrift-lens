@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {francAll} from 'franc-min';
 import {waitUntil} from '@vercel/functions';
+import {ebayEnabled,mergeEbayListings,searchEbayByImage} from './ebay.mjs';
 import {fingerprint,findSharedMatch,readIndex,saveSharedMatch,sharedIndexEnabled} from './shared-index.mjs';
 const page = await readFile(new URL('./index.html', import.meta.url));
 const key = process.env.SERPAPI_KEY;
@@ -50,6 +51,22 @@ async function request(url, options, signal) {
   return data;
 }
 
+async function searchLens(image,signal,res) {
+  const form = new FormData();
+  form.set('api_key',key);
+  form.set('image',new Blob([image],{type:'image/jpeg'}),'item.jpg');
+  const uploadStarted = performance.now();
+  const upload = await request('https://serpapi.com/image',{method:'POST',body:form},signal);
+  const searchStarted = performance.now();
+  if (!upload.image_id) throw new Error('Upload failed');
+  const query = new URLSearchParams({engine:'google_lens',type:'visual_matches',hl:'en',country:'us',image_id:upload.image_id,api_key:key,
+    json_restrictor:'error,visual_matches[].{title,source,link,thumbnail,condition,price.{value,currency}}'});
+  const result = await request('https://serpapi.com/search.json?'+query,undefined,signal);
+  const searchFinished = performance.now();
+  res.setHeader('Server-Timing', 'image-upload;dur=' + Math.round(searchStarted-uploadStarted) + ', lens;dur=' + Math.round(searchFinished-searchStarted));
+  return localizeMatches(result.visual_matches ?? []);
+}
+
 export async function handleRequest(req,res) {
   const {pathname,searchParams} = new URL(req.url, 'http://localhost');
   const json = (status, value) => {
@@ -61,7 +78,7 @@ export async function handleRequest(req,res) {
     return res.end(page);
   }
   if (req.method === 'GET' && pathname === '/status') {
-    const status = {demo,ready:demo || Boolean(key),sharedIndex:!demo && sharedIndexEnabled};
+    const status = {demo,ready:demo || Boolean(key) || ebayEnabled,sharedIndex:!demo && sharedIndexEnabled,ebayConfigured:!demo && ebayEnabled};
     if (status.sharedIndex && searchParams.get('check') === 'index') {
       status.indexReachable = await readIndex(AbortSignal.timeout(1800)).then(() => true, () => false);
     }
@@ -87,6 +104,10 @@ export async function handleRequest(req,res) {
     const image = Buffer.concat(chunks);
     if (image[0] !== 255 || image[1] !== 216) return json(400,{error:'Invalid JPEG crop.'});
     if (demo) return json(200,{matches:samples});
+    const ebaySearch = searchEbayByImage(image,signal).catch(error => {
+      if (!signal.aborted) console.warn('eBay lookup skipped:',error.message);
+      return null;
+    });
     const signature = sharedIndexEnabled ? fingerprint(image) : null;
     if (signature) {
       const indexStart = performance.now();
@@ -95,32 +116,27 @@ export async function handleRequest(req,res) {
         const shared = findSharedMatch(index.entries,signature);
         if (shared) {
           res.setHeader('Server-Timing','shared-index;dur=' + Math.round(performance.now()-indexStart));
-          return json(200,{matches:shared.matches,source:'shared',foundAt:shared.foundAt});
+          const ebay = await ebaySearch;
+          return json(200,{matches:mergeEbayListings(shared.matches,ebay ?? []),source:'shared',foundAt:shared.foundAt});
         }
       } catch (error) {
         console.warn('Shared index read skipped:',error.name);
       }
     }
-    if (!key) return json(503,{error:'Live search needs a SerpApi key.'});
-    const form = new FormData();
-    form.set('api_key',key);
-    form.set('image',new Blob([image],{type:'image/jpeg'}),'item.jpg');
-    const uploadStarted = performance.now();
-    const upload = await request('https://serpapi.com/image',{method:'POST',body:form},signal);
-    const searchStarted = performance.now();
-    if (!upload.image_id) throw new Error('Upload failed');
-    const query = new URLSearchParams({engine:'google_lens',type:'visual_matches',hl:'en',country:'us',image_id:upload.image_id,api_key:key,
-      json_restrictor:'error,visual_matches[].{title,source,link,thumbnail,condition,price.{value,currency}}'});
-    const result = await request('https://serpapi.com/search.json?'+query,undefined,signal);
-    const searchFinished = performance.now();
-    res.setHeader('Server-Timing', 'image-upload;dur=' + Math.round(searchStarted-uploadStarted) + ', lens;dur=' + Math.round(searchFinished-searchStarted));
-    const matches = localizeMatches(result.visual_matches ?? []);
+    if (!key && !ebayEnabled) return json(503,{error:'Live search needs provider credentials.'});
+    const [lens, ebay] = await Promise.all([
+      key ? searchLens(image,signal,res).then(matches => ({matches}),error => ({error})) : {matches:[]},
+      ebaySearch
+    ]);
+    const matches = lens.matches ?? [];
+    if (lens.error && !ebay?.length) throw lens.error;
+    if (!key && ebay === null) throw new Error('eBay search failed');
     if (signature && matches.length && req.headers['x-share-visual-match'] === '1' && !signal.aborted) {
       waitUntil(saveSharedMatch({fingerprint:signature,matches,foundAt:Date.now()}).catch(error => {
         console.warn('Shared index write skipped:',error.name);
       }));
     }
-    json(200,{matches});
+    json(200,{matches:mergeEbayListings(matches,ebay ?? [])});
   } catch {
     if (!res.destroyed) json(502,{error:'Visual search is temporarily unavailable.'});
   } finally {

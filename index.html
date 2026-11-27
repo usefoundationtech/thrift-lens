@@ -204,7 +204,7 @@ function listingPriority(item) {
 }
 
 function usedPriceRange(items) {
-  return listingRange(items.filter(item => !isAmazon(item) && isUsed(item)));
+  return listingRange(items.filter(item => !item.sandbox && !isAmazon(item) && isUsed(item)));
 }
 
 function listingRange(items) {
@@ -313,7 +313,9 @@ match.onclick = () => {
 };
 
 function saveHistory(items, foundAt) {
-  historyEntries.unshift({date:Date.now(), matches:items, foundAt});
+  const saved = items.filter(item => item.provider !== 'ebay');
+  if (items.length && !saved.length) return;
+  historyEntries.unshift({date:Date.now(), matches:saved, foundAt});
   try {
     localStorage.setItem(historyKey,JSON.stringify(historyEntries));
   } catch {
@@ -664,7 +666,7 @@ camera.onclick = async () => {
   try {
     const config = await fetch('/status').then(response => response.json());
     if (!config.ready) {
-      say('Live search needs a SerpApi key.');
+      say('Live search needs provider credentials.');
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
