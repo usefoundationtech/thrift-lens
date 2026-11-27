@@ -45,11 +45,25 @@ function localizeMatches(items) {
   });
 }
 
-async function request(url, options, signal) {
-  const response = await fetch(url, {...options, signal});
-  const data = await response.json();
-  if (!response.ok || data.error) throw new Error('Provider request failed');
-  return data;
+class LensFailure extends Error {
+  constructor(stage,status) {
+    super('SerpApi ' + stage + ' HTTP ' + status);
+    this.status = status;
+  }
+}
+
+async function request(url, options, signal, stage) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await fetch(url,{...options,signal});
+    if ([500,502,503,504].includes(response.status) && attempt === 0) {
+      await response.body?.cancel();
+      continue;
+    }
+    if (!response.ok) throw new LensFailure(stage,response.status);
+    const data = await response.json();
+    if (data.error) throw new LensFailure(stage,response.status);
+    return data;
+  }
 }
 
 async function searchLens(image,signal,res) {
@@ -57,12 +71,12 @@ async function searchLens(image,signal,res) {
   form.set('api_key',key);
   form.set('image',new Blob([image],{type:'image/jpeg'}),'item.jpg');
   const uploadStarted = performance.now();
-  const upload = await request('https://serpapi.com/image',{method:'POST',body:form},signal);
+  const upload = await request('https://serpapi.com/image',{method:'POST',body:form},signal,'upload');
   const searchStarted = performance.now();
   if (!upload.image_id) throw new Error('Upload failed');
   const query = new URLSearchParams({engine:'google_lens',type:'visual_matches',hl:'en',country:'us',image_id:upload.image_id,api_key:key,
     json_restrictor:'error,visual_matches[].{title,source,link,thumbnail,condition,price.{value,currency}}'});
-  const result = await request('https://serpapi.com/search.json?'+query,undefined,signal);
+  const result = await request('https://serpapi.com/search.json?'+query,undefined,signal,'search');
   const searchFinished = performance.now();
   res.setHeader('Server-Timing', 'image-upload;dur=' + Math.round(searchStarted-uploadStarted) + ', lens;dur=' + Math.round(searchFinished-searchStarted));
   return localizeMatches(result.visual_matches ?? []);
@@ -142,8 +156,18 @@ export async function handleRequest(req,res) {
       }));
     }
     json(200,{matches:mergeEbayListings(matches,ebay ?? [])});
-  } catch {
-    if (!res.destroyed) json(502,{error:'Visual search is temporarily unavailable.'});
+  } catch (error) {
+    if (!res.destroyed) {
+      console.warn('Visual search failed:',error instanceof LensFailure ? error.message : error.name);
+      if (error instanceof LensFailure && error.status === 429) {
+        return json(429,{error:'Visual search reached its limit. Try again later.'});
+      }
+      if (error instanceof LensFailure && [401,403].includes(error.status)) {
+        return json(502,{error:'The visual search service rejected its credentials.'});
+      }
+      if (error.name === 'TimeoutError') return json(504,{error:'Visual search timed out. Tap Retry scan.'});
+      return json(502,{error:'Visual search didn’t finish. You can retry this scan.'});
+    }
   } finally {
     active--;
   }

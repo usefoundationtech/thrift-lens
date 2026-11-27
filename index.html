@@ -29,10 +29,12 @@ video{width:100%;height:100%;position:absolute;object-fit:cover;inset:0}
 #match::after{content:'›';position:absolute;right:16px;top:50%;transform:translateY(-50%);font-size:28px}
 .match-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.2}
 #match small{display:block;margin-top:4px;color:var(--accent);font-size:12px;font-weight:720}
-#verification{position:absolute;z-index:2;inset:auto 12px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 14px;border:1px solid #b9b0ff51;border-radius:18px;background:#23243cee;box-shadow:0 8px 28px #0007;backdrop-filter:blur(14px)}
+#verification{position:absolute;z-index:2;inset:auto 12px 12px;display:grid;gap:11px;padding:13px 14px;border:1px solid #b9b0ff51;border-radius:18px;background:#23243cee;box-shadow:0 8px 28px #0007;backdrop-filter:blur(14px)}
 #verification strong{display:block;font-size:15px}
 #verification p{margin:4px 0 0;font-size:12px;color:#d3d0e8}
-#verification button{flex-shrink:0;font-size:12px}
+#verification button{flex-shrink:0;font-size:13px}
+#verification nav{justify-content:flex-start}
+#retry-scan{font-size:13px}
 #scan-mode[aria-pressed=true]{color:var(--accent);border-color:#d7f99557}
 #scan-mode,#view-matches{flex-shrink:0;font-size:13px;min-width:108px}
 #tap-surface{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;border-radius:0;background:transparent;touch-action:manipulation}
@@ -92,11 +94,11 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 <div id="tap-marker" aria-hidden="true" hidden></div>
 <button id="match" hidden></button>
 <div id="verification" hidden>
-  <div role="status"><strong id="verification-title">Rotate camera around item</strong><p id="verification-detail">Keep the item centered, then hold still.</p></div>
-  <button id="skip-angle" class="secondary" type="button">Skip</button>
+  <div role="status"><strong id="verification-title">Try another angle</strong><p id="verification-detail">Turn the item or show its label, then scan the new view.</p></div>
+  <nav aria-label="Second-angle scan"><button id="capture-angle" type="button">Scan this view</button><button id="skip-angle" class="secondary" type="button">Skip</button></nav>
 </div>
 </section>
-<footer><p id="status" role="status">Center an item to find visual matches.</p><button class="secondary" id="view-matches" hidden>View matches</button><button class="secondary" id="scan-mode" type="button" aria-label="Auto scan" aria-pressed="true">Auto scan</button><button class="muted" id="sample" hidden>Try demo</button></footer>
+<footer><p id="status" role="status">Center an item to find visual matches.</p><button class="secondary" id="retry-scan" hidden>Retry scan</button><button class="secondary" id="view-matches" hidden>View matches</button><button class="secondary" id="scan-mode" type="button" aria-label="Auto scan" aria-pressed="true">Auto scan</button><button class="muted" id="sample" hidden>Try demo</button></footer>
 </main>
 <dialog id="results"><header><h2>Compare listings</h2><form method="dialog"><button>Close</button></form></header><div id="comparison-summary"><strong id="comparison-price"></strong><small id="comparison-count"></small><p id="results-origin" hidden></p><label id="amazon-filter" hidden><input id="include-amazon" type="checkbox"> Include Amazon listings</label></div>
 <section id="sold-comps" aria-labelledby="sold-heading" hidden>
@@ -159,7 +161,7 @@ const comparison = document.createElement('canvas');
 comparison.width = 20;
 comparison.height = 15;
 const comparisonContext = comparison.getContext('2d', {willReadFrequently:true});
-let stream, opening = false, session = 0, anchor, stableSince = 0, searched, lookup, retryAfter = 0;
+let stream, opening = false, session = 0, anchor, stableSince = 0, searched, lookup;
 const say = message => { $('status').textContent = message; };
 const isHttps = value => typeof value === 'string' && value.startsWith('https://');
 
@@ -272,7 +274,7 @@ function soldPriceRange(data) {
 }
 
 const confidenceThreshold = 75;
-let angleCheck;
+let angleCheck, failedScan;
 
 function identityFits(a,b) {
   return a && b && likelySame(titleFeatures(a.title),titleFeatures(b.title));
@@ -307,6 +309,7 @@ function agreeAcrossAngles(first,second) {
 function hideAngleCheck() {
   angleCheck = undefined;
   $('verification').hidden = true;
+  $('capture-angle').disabled = false;
 }
 
 function finishScan(items,hint,foundAt,signature,cropAspect,verified) {
@@ -333,6 +336,29 @@ function skipAngleCheck() {
   finishScan(items,'Try the label or start a new scan.',foundAt,reference,undefined,false);
 }
 $('skip-angle').onclick = skipAngleCheck;
+$('capture-angle').onclick = () => {
+  if (!angleCheck || !stream || lookup || angleCheck.capturing || video.readyState < 2) return;
+  const crop = cropAt(.5,.5,.66,.57);
+  const pixels = signatureFor(crop);
+  angleCheck.capturing = true;
+  $('capture-angle').disabled = true;
+  $('verification-title').textContent = 'Checking the new view';
+  $('verification-detail').textContent = 'You can keep the item in view while we check the match.';
+  searched = signatureFor(cropAt(.5,.515,.62,.47));
+  prepareUpload(crop);
+  search(session,pixels,undefined,crop[2]/crop[3],angleCheck);
+};
+
+function clearScanRetry() {
+  failedScan = undefined;
+  $('retry-scan').hidden = true;
+}
+
+$('retry-scan').onclick = () => {
+  if (!failedScan || !stream || lookup) return;
+  const {signature,hint,cropAspect} = failedScan;
+  search(session,signature,hint,cropAspect);
+};
 
 let cardRevision = 0;
 function showMatches(items, hint, foundAt, verified = false) {
@@ -563,6 +589,7 @@ function difference(first, second) {
 
 async function search(currentSession, signature, hint, cropAspect, followUp) {
   const reference = stream && !followUp ? signatureFor(cropAt(.5,.515,.62,.47)) : undefined;
+  clearScanRetry();
   cardRevision++;
   lookup?.abort();
   const controller = new AbortController();
@@ -589,10 +616,10 @@ async function search(currentSession, signature, hint, cropAspect, followUp) {
         match.hidden = true;
         $('view-matches').hidden = !data.matches.length;
         const label = hint?.includes('move closer');
-        $('verification-title').textContent = label ? 'Move closer to the label' : 'Rotate camera around item';
-        $('verification-detail').textContent = label ? 'Center the maker’s mark or label, then hold still.' : 'Turn the item or move around it, then hold it centered. Show the label if you can.';
+        $('verification-title').textContent = label ? 'Show the label or maker’s mark' : 'Try another angle';
+        $('verification-detail').textContent = label ? 'Center the label, then tap Scan this view.' : 'Turn the item or move the camera around it. Center it and tap Scan this view.';
         $('verification').hidden = false;
-        angleCheck = {items:data.matches,foundAt,reference,expiresAt:Date.now()+18000};
+        angleCheck = {items:data.matches,foundAt,reference};
         say('Another view will help identify this item.');
       } else {
         finishScan(data.matches,hint,foundAt,signature,cropAspect,true);
@@ -601,12 +628,17 @@ async function search(currentSession, signature, hint, cropAspect, followUp) {
   } catch (error) {
     if (!controller.signal.aborted && session === currentSession) {
       if (followUp) {
-        hideAngleCheck();
-        finishScan(followUp.items,hint,followUp.foundAt,signature,cropAspect,false);
+        if (angleCheck === followUp) {
+          followUp.capturing = false;
+          $('capture-angle').disabled = false;
+          $('verification-title').textContent = 'Couldn’t check this view';
+          $('verification-detail').textContent = error.message;
+          say('Retry this view or skip.');
+        }
         return;
       }
-      retryAfter = Date.now() + 10000;
-      searched = undefined;
+      failedScan = {signature,hint,cropAspect};
+      $('retry-scan').hidden = false;
       say(error.message);
     }
   } finally {
@@ -803,6 +835,7 @@ function updateMode() {
 
 modeButton.onclick = () => {
   hideAngleCheck();
+  clearScanRetry();
   autoScan = !autoScan;
   cardRevision++;
   try { localStorage.setItem('thrift-lens-mode',autoScan ? 'auto' : 'tap'); } catch {}
@@ -810,7 +843,7 @@ modeButton.onclick = () => {
   lookup?.abort();
   lookup = undefined;
   anchor = searched = undefined;
-  stableSince = retryAfter = 0;
+  stableSince = 0;
   updateMode();
   if (!autoScan) void loadSegmenter();
   say(autoScan ? 'Center an item and hold steady.' : 'Tap an item in the camera view to scan.');
@@ -818,10 +851,6 @@ modeButton.onclick = () => {
 
 tapSurface.onclick = async event => {
   if (!stream || autoScan || video.readyState < 2 || angleCheck) return;
-  if (!lookup && Date.now() < retryAfter) {
-    say('Search is retrying shortly. Tap again in a moment.');
-    return;
-  }
   const box = tapSurface.getBoundingClientRect();
   const x = event.detail ? Math.max(0,Math.min(1,(event.clientX-box.left)/box.width)) : .5;
   const y = event.detail ? Math.max(0,Math.min(1,(event.clientY-box.top)/box.height)) : .5;
@@ -866,7 +895,7 @@ updateMode();
 if (!autoScan) void loadSegmenter();
 
 setInterval(() => {
-  if ((!autoScan && !angleCheck) || !stream || document.hidden || results.open || history.open || video.readyState < 2) {
+  if (!autoScan || angleCheck || failedScan || lookup || !stream || document.hidden || results.open || history.open || video.readyState < 2) {
     anchor = undefined;
     return;
   }
@@ -878,19 +907,7 @@ setInterval(() => {
     stableSince = now;
   }
   const elapsed = now - stableSince;
-  if (angleCheck) {
-    if (angleCheck.capturing || lookup) return;
-    if (now >= angleCheck.expiresAt) { skipAngleCheck(); return; }
-    if (elapsed < 525 || difference(angleCheck.reference,pixels) < 18) return;
-    angleCheck.capturing = true;
-    $('verification-title').textContent = 'Checking the new angle';
-    $('verification-detail').textContent = 'Hold the item in view.';
-    searched = pixels;
-    prepareUpload(crop);
-    search(session,pixels,undefined,crop[2]/crop[3],angleCheck);
-    return;
-  }
-  if (elapsed < (searched ? 700 : 325) || difference(searched,pixels) < 28 || now < retryAfter) return;
+  if (elapsed < (searched ? 700 : 325) || difference(searched,pixels) < 28) return;
   searched = pixels;
 
   scanCrop(crop,pixels);
@@ -898,11 +915,11 @@ setInterval(() => {
 
 function stopCamera() {
   hideAngleCheck();
+  clearScanRetry();
   session++;
   cardRevision++;
   $('view-matches').hidden = true;
   lookup?.abort();
-  retryAfter = 0;
   stream?.getTracks().forEach(track => track.stop());
   stream = undefined;
   video.srcObject = null;
