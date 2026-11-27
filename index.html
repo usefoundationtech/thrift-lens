@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#171b17">
+<title>Thrift Lens</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#171b17;color:#f8f3e7;font:16px system-ui,sans-serif}main{max-width:680px;margin:auto;min-height:100dvh;display:flex;flex-direction:column;padding:20px;gap:16px}header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font:600 30px Georgia;margin:0}button,a{font:inherit}button{cursor:pointer;border:0;border-radius:100px;background:#d8ec99;color:#151b10;padding:12px 17px;font-weight:650}button[hidden], [hidden]{display:none!important}#view{position:relative;flex:1;min-height:55dvh;overflow:hidden;border-radius:24px;background:radial-gradient(ellipse at center,#3c4736,#202720 70%);border:1px solid #525b4e}video{width:100%;height:100%;position:absolute;object-fit:cover}#target{position:absolute;width:62%;height:47%;left:19%;top:28%;border:2px solid #e1eda4;border-radius:22px;box-shadow:0 0 0 200vmax #0003;pointer-events:none}#match{position:absolute;top:25%;left:50%;transform:translate(-50%,-100%);width:max-content;max-width:92%;text-align:left;border-radius:16px;box-shadow:0 6px 24px #0007}#match small{display:block;margin-top:4px}#status{margin:0;color:#e2e4cf;min-height:24px}dialog{color:#22291c;background:#f9f6e9;border:0;border-radius:24px;width:min(96vw,600px);max-height:75dvh;padding:20px}dialog::backdrop{background:#0009}dialog header{position:sticky;top:0;background:inherit}h2{font:600 25px Georgia;margin:0}ul{padding:0;list-style:none}li{border-bottom:1px solid #d8d6c9;padding:12px 0;display:flex;align-items:center;gap:12px}li img{width:56px;height:56px;object-fit:cover;border-radius:8px}li a{color:#234a27}li small{display:block;margin-top:4px}.muted{background:#333d30;color:#f6f1df}
+</style>
+<main>
+<header><h1>Thrift Lens</h1><button id="camera">Open camera</button></header>
+<section id="view" aria-label="Camera viewfinder">
+<video id="video" autoplay playsinline muted hidden></video>
+<div id="target"></div>
+<button id="match" hidden></button>
+</section>
+<footer><p id="status" role="status">Center an item to find visual matches.</p><button class="muted" id="sample" hidden>Try demo</button></footer>
+</main>
+<dialog id="results"><header><h2>Visual matches</h2><form method="dialog"><button>Close</button></form></header><ul id="list"></ul></dialog>
+<script>
+const $ = id => document.getElementById(id);
+const video = $('video'), camera = $('camera'), match = $('match'), results = $('results');
+const canvas = document.createElement('canvas');
+canvas.width = 480;
+canvas.height = 360;
+const context = canvas.getContext('2d', {willReadFrequently:true});
+const comparison = document.createElement('canvas');
+comparison.width = 20;
+comparison.height = 15;
+const comparisonContext = comparison.getContext('2d', {willReadFrequently:true});
+let stream, opening = false, session = 0, prior, searched, stable = 0, busy = false, retryAfter = 0;
+const say = message => { $('status').textContent = message; };
+const isHttps = value => typeof value === 'string' && value.startsWith('https://');
+
+function showMatches(items) {
+  if (!items.length) {
+    say('No visual matches. Try another angle.');
+    return;
+  }
+  const top = items[0];
+  const detail = document.createElement('small');
+  detail.textContent = top.price ? 'Likely match · ' + top.price + ' asking' : 'Likely match · Price unavailable';
+  match.replaceChildren(document.createTextNode(top.title), detail);
+  match.hidden = false;
+  $('list').replaceChildren(...items.map(item => {
+    const row = document.createElement('li');
+    const copy = document.createElement('div');
+    const title = document.createElement(isHttps(item.link) ? 'a' : 'strong');
+    title.textContent = item.title;
+    if (title.tagName === 'A') {
+      title.href = item.link;
+      title.target = '_blank';
+      title.rel = 'noopener noreferrer';
+    }
+    const info = document.createElement('small');
+    info.textContent = [item.price ? item.price + ' asking' : 'Price unavailable', item.source].filter(Boolean).join(' · ');
+    copy.append(title, info);
+    if (isHttps(item.image)) {
+      const image = document.createElement('img');
+      image.src = item.image;
+      image.alt = '';
+      image.loading = 'lazy';
+      row.append(image);
+    }
+    row.append(copy);
+    return row;
+  }));
+  say(items.length === 1 ? '1 visual match' : items.length + ' visual matches');
+}
+match.onclick = () => results.showModal();
+
+function difference(first, second) {
+  if (!first || !second) return Infinity;
+  let total = 0;
+  for (let i = 0; i < first.length; i += 4) {
+    total += Math.abs(first[i]-second[i]) + Math.abs(first[i+1]-second[i+1]) + Math.abs(first[i+2]-second[i+2]);
+  }
+  return total / (first.length * .75);
+}
+
+async function search(currentSession) {
+  busy = true;
+  say('Finding visual matches…');
+  try {
+    const crop = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',.82));
+    if (!crop) throw new Error('Could not read the camera frame.');
+    const response = await fetch('/match',{method:'POST',headers:{'Content-Type':'image/jpeg'},body:crop});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    if (session === currentSession && (!stream || difference(searched, prior) < 16)) showMatches(data.matches);
+  } catch (error) {
+    if (session === currentSession) {
+      retryAfter = Date.now() + 10000;
+      searched = undefined;
+      say(error.message);
+    }
+  } finally {
+    busy = false;
+  }
+}
+
+setInterval(() => {
+  if (!stream || document.hidden || results.open || video.readyState < 2) return;
+  const box = $('view').getBoundingClientRect();
+  const scale = Math.max(box.width/video.videoWidth,box.height/video.videoHeight);
+  const width = box.width*.62/scale, height = box.height*.47/scale;
+  context.drawImage(video,(video.videoWidth-width)/2,(video.videoHeight-height)/2,width,height,0,0,480,360);
+  comparisonContext.drawImage(canvas,0,0,20,15);
+  const pixels = comparisonContext.getImageData(0,0,20,15).data;
+  stable = difference(prior,pixels) < 6 ? stable+1 : 0;
+  prior = pixels;
+  if (searched && difference(searched,pixels) >= 16 && !match.hidden) {
+    match.hidden = true;
+    say('Hold the next item steady.');
+  }
+  if (!busy && stable >= 3 && difference(searched,pixels) >= 16 && Date.now() >= retryAfter) {
+    searched = pixels;
+    search(session);
+  }
+},250);
+
+function stopCamera() {
+  session++;
+  stream?.getTracks().forEach(track => track.stop());
+  stream = undefined;
+  video.srcObject = null;
+  video.hidden = true;
+  match.hidden = true;
+  prior = searched = undefined;
+  stable = 0;
+  camera.textContent = 'Open camera';
+}
+camera.onclick = async () => {
+  if (stream) {
+    stopCamera();
+    say('Camera paused.');
+    return;
+  }
+  if (opening) return;
+  opening = true;
+  camera.disabled = true;
+  try {
+    const config = await fetch('/status').then(response => response.json());
+    if (!config.ready) {
+      say('Live search needs a SerpApi key.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      say('Open this site over HTTPS to use your camera.');
+      return;
+    }
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+    video.srcObject = stream;
+    video.hidden = false;
+    await video.play();
+    camera.textContent = 'Pause camera';
+    say(config.demo ? 'Demo mode. Point at an item and hold steady.' : 'Point at an item and hold steady.');
+  } catch {
+    stopCamera();
+    say('Camera unavailable. Check this site’s camera permission.');
+  } finally {
+    opening = false;
+    camera.disabled = false;
+  }
+};
+window.addEventListener('pagehide',stopCamera);
+fetch('/status').then(response => response.json()).then(config => {
+  if (!config.demo) return;
+  $('sample').hidden = false;
+  $('sample').onclick = () => {
+    if (busy) return;
+    context.fillStyle = '#344330';
+    context.fillRect(0,0,480,360);
+    search(session);
+  };
+}).catch(() => say('Could not connect to visual search.'));
+</script>
+</html>
+
