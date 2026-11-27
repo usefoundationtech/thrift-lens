@@ -29,6 +29,9 @@ video{width:100%;height:100%;position:absolute;object-fit:cover;inset:0}
 #match::after{content:'›';position:absolute;right:16px;top:50%;transform:translateY(-50%);font-size:28px}
 .match-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.2}
 #match small{display:block;margin-top:4px;color:#3a5231;font-size:12px}
+#scan-mode{flex-shrink:0;font-size:13px;min-width:108px}
+#tap-surface{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;border-radius:0;background:transparent;touch-action:manipulation}
+#tap-marker{position:absolute;pointer-events:none;width:40px;height:40px;border:2px solid var(--accent);border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 5px #10181566}
 #status{margin:0;color:var(--muted);font-size:13px;line-height:1.35}
 footer{min-height:32px;padding:0 4px}
 dialog{position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,640px);max-width:none;max-height:82dvh;overflow:auto;border:1px solid var(--line);border-bottom:0;border-radius:26px 26px 0 0;background:var(--panel);color:var(--paper);padding:0 18px max(env(safe-area-inset-bottom),18px);box-shadow:0 -22px 80px #0008}
@@ -49,9 +52,11 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 <section id="view" aria-label="Camera viewfinder">
 <video id="video" autoplay playsinline muted hidden></video>
 <div id="target" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<button id="tap-surface" aria-label="Scan item in camera view" hidden></button>
+<div id="tap-marker" aria-hidden="true" hidden></div>
 <button id="match" hidden></button>
 </section>
-<footer><p id="status" role="status">Center an item to find visual matches.</p><button class="muted" id="sample" hidden>Try demo</button></footer>
+<footer><p id="status" role="status">Center an item to find visual matches.</p><button class="secondary" id="scan-mode" type="button" aria-label="Auto scan" aria-pressed="true">Auto scan</button><button class="muted" id="sample" hidden>Try demo</button></footer>
 </main>
 <dialog id="results"><header><h2>Visual matches</h2><form method="dialog"><button>Close</button></form></header><ul id="list"></ul></dialog>
 <dialog id="history"><header><h2>Search history</h2><form method="dialog"><button class="secondary">Close</button></form></header><p id="history-empty">Completed searches will appear here.</p><ul id="history-list"></ul></dialog>
@@ -60,6 +65,9 @@ const $ = id => document.getElementById(id);
 const video = $('video'), camera = $('camera'), match = $('match'), results = $('results');
 const canvas = document.createElement('canvas');
 const maxCropEdge = 384;
+const tapSurface = $("tap-surface"), tapMarker = $("tap-marker"), modeButton = $("scan-mode");
+let autoScan = true;
+try { autoScan = localStorage.getItem("thrift-lens-mode") !== "tap"; } catch {}
 const historyKey = "thrift-lens-history-v1";
 const history = $("history");
 const recentMatches = [];
@@ -75,9 +83,9 @@ let stream, opening = false, session = 0, anchor, stableSince = 0, searched, loo
 const say = message => { $('status').textContent = message; };
 const isHttps = value => typeof value === 'string' && value.startsWith('https://');
 
-function showMatches(items) {
+function showMatches(items, hint) {
   if (!items.length) {
-    say('No U.S. visual matches. Try another angle.');
+    say(hint || 'No U.S. visual matches. Try another angle.');
     return;
   }
   const top = items[0];
@@ -165,12 +173,12 @@ function difference(first, second) {
   return total / (first.length * .75);
 }
 
-async function search(currentSession, signature) {
+async function search(currentSession, signature, hint) {
   lookup?.abort();
   const controller = new AbortController();
   lookup = controller;
   if (!match.hidden) match.querySelector('small').textContent = 'Previous match';
-  say('Finding visual matches…');
+  say(hint ? 'Searching… ' + hint : 'Finding visual matches…');
   try {
     const crop = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',.74));
     if (!crop) throw new Error('Could not read the camera frame.');
@@ -185,7 +193,7 @@ async function search(currentSession, signature) {
           if (recentMatches.length > 12) recentMatches.pop();
         }
       }
-      showMatches(data.matches);
+      showMatches(data.matches,hint);
       if (signature) saveHistory(data.matches);
     }
   } catch (error) {
@@ -199,18 +207,97 @@ async function search(currentSession, signature) {
   }
 }
 
+function cropAt(x, y, fractionWidth, fractionHeight) {
+  const box = $('view').getBoundingClientRect();
+  const scale = Math.max(box.width/video.videoWidth,box.height/video.videoHeight);
+  const visibleWidth = box.width/scale, visibleHeight = box.height/scale;
+  const width = visibleWidth*fractionWidth, height = visibleHeight*fractionHeight;
+  const visibleLeft = (video.videoWidth-visibleWidth)/2;
+  const visibleTop = (video.videoHeight-visibleHeight)/2;
+  const left = visibleLeft + Math.max(0,Math.min(visibleWidth-width,x*visibleWidth-width/2));
+  const top = visibleTop + Math.max(0,Math.min(visibleHeight-height,y*visibleHeight-height/2));
+  return [left,top,width,height];
+}
+
+function signatureFor(crop) {
+  comparisonContext.drawImage(video,...crop,0,0,comparison.width,comparison.height);
+  return comparisonContext.getImageData(0,0,comparison.width,comparison.height).data;
+}
+
+function prepareUpload(crop) {
+  const width = crop[2], height = crop[3];
+  const cropScale = Math.min(1,maxCropEdge/Math.max(width,height));
+  canvas.width = Math.max(1,Math.round(width*cropScale));
+  canvas.height = Math.max(1,Math.round(height*cropScale));
+  context.drawImage(video,...crop,0,0,canvas.width,canvas.height);
+}
+
+function framingHint(pixels, x, y) {
+  if (x < .14 || x > .86 || y < .12 || y > .88) {
+    return 'If the item is cut off, move farther back and tap near its center.';
+  }
+  let edgeEnergy = 0;
+  let pairs = 0;
+  for (let row = 1; row < comparison.height-1; row++) {
+    for (let column = 1; column < comparison.width-2; column++) {
+      const index = (row*comparison.width+column)*4;
+      for (let channel = 0; channel < 3; channel++) {
+        edgeEnergy += Math.abs(pixels[index+channel]-pixels[index+channel+4]);
+        edgeEnergy += Math.abs(pixels[index+channel]-pixels[index+channel+comparison.width*4]);
+      }
+      pairs += 6;
+    }
+  }
+  if (edgeEnergy/pairs < 5) return 'If details are hard to see, move closer and hold steady.';
+  return '';
+}
+
+function updateMode() {
+  modeButton.textContent = autoScan ? 'Auto scan' : 'Tap to scan';
+  modeButton.setAttribute('aria-pressed',String(autoScan));
+  $('target').hidden = !autoScan;
+  tapSurface.hidden = autoScan || !stream;
+  tapMarker.hidden = true;
+}
+
+modeButton.onclick = () => {
+  autoScan = !autoScan;
+  try { localStorage.setItem('thrift-lens-mode',autoScan ? 'auto' : 'tap'); } catch {}
+  session++;
+  lookup?.abort();
+  lookup = undefined;
+  anchor = searched = undefined;
+  stableSince = retryAfter = 0;
+  updateMode();
+  say(autoScan ? 'Center an item and hold steady.' : 'Tap an item in the camera view to scan.');
+};
+
+tapSurface.onclick = event => {
+  if (!stream || autoScan || video.readyState < 2) return;
+  if (!lookup && Date.now() < retryAfter) {
+    say('Search is retrying shortly. Tap again in a moment.');
+    return;
+  }
+  const box = tapSurface.getBoundingClientRect();
+  const x = event.detail ? Math.max(0,Math.min(1,(event.clientX-box.left)/box.width)) : .5;
+  const y = event.detail ? Math.max(0,Math.min(1,(event.clientY-box.top)/box.height)) : .5;
+  tapMarker.style.left = (x*100)+'%';
+  tapMarker.style.top = (y*100)+'%';
+  tapMarker.hidden = false;
+  const crop = cropAt(x,y,.65,.52);
+  const pixels = signatureFor(crop);
+  prepareUpload(crop);
+  search(session,pixels,framingHint(pixels,x,y));
+};
+updateMode();
+
 setInterval(() => {
-  if (!stream || document.hidden || results.open || history.open || video.readyState < 2) {
+  if (!autoScan || !stream || document.hidden || results.open || history.open || video.readyState < 2) {
     anchor = undefined;
     return;
   }
-  const box = $('view').getBoundingClientRect();
-  const scale = Math.max(box.width/video.videoWidth,box.height/video.videoHeight);
-  const width = box.width*.62/scale, height = box.height*.47/scale;
-  const left = (video.videoWidth-width)/2;
-  const top = (video.videoHeight-height)/2 + box.height*.015/scale;
-  comparisonContext.drawImage(video,left,top,width,height,0,0,20,15);
-  const pixels = comparisonContext.getImageData(0,0,20,15).data;
+  const crop = cropAt(.5,.515,.62,.47);
+  const pixels = signatureFor(crop);
   const now = Date.now();
   if (difference(anchor,pixels) > 9) {
     anchor = pixels;
@@ -229,10 +316,7 @@ setInterval(() => {
     saveHistory(cached.matches);
     return;
   }
-  const cropScale = Math.min(1, maxCropEdge/Math.max(width,height));
-  canvas.width = Math.max(1,Math.round(width*cropScale));
-  canvas.height = Math.max(1,Math.round(height*cropScale));
-  context.drawImage(video,left,top,width,height,0,0,canvas.width,canvas.height);
+  prepareUpload(crop);
   search(session,pixels);
 },125);
 
@@ -249,6 +333,7 @@ function stopCamera() {
   stableSince = 0;
   recentMatches.length = 0;
   camera.textContent = 'Open camera';
+  updateMode();
 }
 camera.onclick = async () => {
   if (stream) {
@@ -274,7 +359,9 @@ camera.onclick = async () => {
     video.hidden = false;
     await video.play();
     camera.textContent = 'Pause camera';
-    say(config.demo ? 'Demo mode. Point at an item and hold steady.' : 'Point at an item and hold steady.');
+    updateMode();
+    const instruction = autoScan ? 'Point at an item and hold steady.' : 'Tap an item in the camera view to scan.';
+    say(config.demo ? 'Demo mode. ' + instruction : instruction);
   } catch {
     stopCamera();
     say('Camera unavailable. Check this site’s camera permission.');
