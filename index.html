@@ -45,6 +45,16 @@ li a{color:var(--paper);font-weight:600;text-underline-offset:3px}
 li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 .history-entry{width:100%;background:none;text-align:left;color:var(--paper);border-radius:0;padding:0 16px 0 0}
 .history-entry small{font-weight:400}
+#comparison-summary{padding:14px 0;border-bottom:1px solid var(--line)}
+#comparison-summary strong{display:block;color:var(--accent);font-size:24px;letter-spacing:-.03em}
+#comparison-summary small{color:var(--muted)}
+.comparison-group h3{margin:17px 0 2px;font-size:17px}
+.comparison-group > p{margin:4px 0;color:var(--muted);font-size:13px}
+.comparison-group li{align-items:flex-start}
+.listing-copy{min-width:0;flex:1;overflow-wrap:anywhere}
+.listing-price{white-space:nowrap;color:var(--accent);font-weight:700;font-variant-numeric:tabular-nums;font-size:14px}
+.listing-price small{font-size:11px;font-weight:400;text-align:right}
+@media(max-width:360px){.comparison-group li img{width:40px;height:40px}.listing-price{font-size:12px}}
 #sharing-settings{border-bottom:1px solid var(--line);padding:13px 0}
 #sharing-settings label{display:flex;align-items:center;gap:9px;font-weight:650}
 #sharing-settings input{width:18px;height:18px;accent-color:var(--accent)}
@@ -62,7 +72,9 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 </section>
 <footer><p id="status" role="status">Center an item to find visual matches.</p><button class="secondary" id="scan-mode" type="button" aria-label="Auto scan" aria-pressed="true">Auto scan</button><button class="muted" id="sample" hidden>Try demo</button></footer>
 </main>
-<dialog id="results"><header><h2>Visual matches</h2><form method="dialog"><button>Close</button></form></header><p id="results-origin" hidden></p><ul id="list"></ul></dialog>
+<dialog id="results"><header><h2>Compare listings</h2><form method="dialog"><button>Close</button></form></header><div id="comparison-summary"><strong id="comparison-price"></strong><small id="comparison-count"></small><p id="results-origin" hidden></p></div>
+<section class="comparison-group"><h3>Likely matches</h3><p>Listings that closely match the top result.</p><ul id="list"></ul></section>
+<section class="comparison-group" id="similar-group" hidden><h3>Similar items</h3><p>These may differ in style, size, or version.</p><ul id="similar-list"></ul></section></dialog>
 <dialog id="history"><header><h2>Search history</h2><form method="dialog"><button class="secondary">Close</button></form></header><section id="sharing-settings" hidden><label><input id="share-matches" type="checkbox" aria-describedby="sharing-note"> Contribute to the shared index</label><p id="sharing-note">Save a visual fingerprint and listing results for other testers. Camera images stay out of the index.</p></section><p id="history-empty">Completed searches will appear here.</p><ul id="history-list"></ul></dialog>
 <script>
 const $ = id => document.getElementById(id);
@@ -93,6 +105,67 @@ let stream, opening = false, session = 0, anchor, stableSince = 0, searched, loo
 const say = message => { $('status').textContent = message; };
 const isHttps = value => typeof value === 'string' && value.startsWith('https://');
 
+
+const formatUsd = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2});
+const titleNoise = new Set('a an the of with and by in for used preowned new good fair excellent condition sale listing rare collectible vintage antique'.split(' '));
+const variantWords = new Set('amber black blue brown clear cream gold gray green grey ivory orange pink purple red silver white yellow brass bronze ceramic crystal glass leather metal plastic porcelain silverplate steel stoneware wooden reproduction replica set pair mini miniature'.split(' '));
+
+function priceValue(item) {
+  const match = typeof item.price === 'string' && item.price.match(/^\$([\d,]+(?:\.\d{1,2})?)$/);
+  return match ? Number(match[1].replaceAll(',','')) : Infinity;
+}
+
+function titleFeatures(title) {
+  const normalized = title.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase()
+    .replace(/\bpre[- ]owned\b/g,'preowned').replace(/(\d)\s*["″]/g,'$1 inch');
+  const words = (normalized.match(/[\p{L}\p{N}]+/gu) ?? []).filter(word => !titleNoise.has(word));
+  return {
+    words:new Set(words),
+    variants:new Set(words.filter(word => /\d/.test(word) || variantWords.has(word)))
+  };
+}
+
+function likelySame(anchor, candidate) {
+  if (!anchor.words.size || !candidate.words.size) return false;
+  const common = [...anchor.words].filter(word => candidate.words.has(word)).length;
+  if (common === anchor.words.size && common === candidate.words.size) return true;
+  const variantsMatch = anchor.variants.size === candidate.variants.size &&
+    [...anchor.variants].every(word => candidate.variants.has(word));
+  const overlap = common/(anchor.words.size+candidate.words.size-common);
+  return variantsMatch && common >= 3 && overlap >= .78;
+}
+
+function listingKey(item) {
+  if (!isHttps(item.link)) return undefined;
+  try {
+    const url = new URL(item.link);
+    url.hash = '';
+    const tracking = [...url.searchParams.keys()].filter(key => /^utm_/i.test(key));
+    for (const key of tracking) url.searchParams.delete(key);
+    url.searchParams.sort();
+    return url.href;
+  } catch {
+    return undefined;
+  }
+}
+
+function compareListings(items) {
+  const first = titleFeatures(items[0]?.title ?? '');
+  const likely = [], similar = [], seen = new Set();
+  for (const [index,item] of items.entries()) {
+    const key = listingKey(item);
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    const group = index === 0 || likelySame(first,titleFeatures(item.title)) ? likely : similar;
+    group.push(item);
+  }
+  likely.sort((a,b) => priceValue(a)-priceValue(b));
+  const prices = likely.map(priceValue).filter(Number.isFinite);
+  const low = prices[0], high = prices.at(-1);
+  const range = low === undefined ? undefined : low === high ? formatUsd.format(low) : formatUsd.format(low) + '–' + formatUsd.format(high);
+  return {likely,similar,range};
+}
+
 function showMatches(items, hint, foundAt) {
   if (!items.length) {
     say(hint || 'No U.S. visual matches. Try another angle.');
@@ -100,13 +173,13 @@ function showMatches(items, hint, foundAt) {
   }
   const top = items[0];
   const detail = document.createElement('small');
-  detail.textContent = (foundAt ? 'Shared match' : 'Likely match') + ' · ' + (top.price ? top.price + ' asking' : 'Price unavailable');
+  const {range} = compareListings(items);
+  detail.textContent = (foundAt ? 'Shared match' : 'Likely match') + ' · ' + (range ? range + ' asking' : 'Price unavailable');
   const title = document.createElement('span');
   title.className = 'match-title';
   title.textContent = top.title;
   match.replaceChildren(title, detail);
   match.hidden = false;
-  renderResults(items,foundAt);
   say(foundAt ? 'Shared results found ' + sharedDate.format(foundAt) : items.length === 1 ? '1 visual match' : items.length + ' visual matches');
 }
 
@@ -114,29 +187,48 @@ function renderResults(items, foundAt) {
   const origin = $('results-origin');
   origin.hidden = !foundAt;
   origin.textContent = foundAt ? 'Shared results found ' + sharedDate.format(foundAt) : '';
-  $('list').replaceChildren(...items.map(item => {
-    const row = document.createElement('li');
-    const copy = document.createElement('div');
-    const title = document.createElement(isHttps(item.link) ? 'a' : 'strong');
-    title.textContent = item.title;
-    if (title.tagName === 'A') {
-      title.href = item.link;
-      title.target = '_blank';
-      title.rel = 'noopener noreferrer';
-    }
-    const info = document.createElement('small');
-    info.textContent = [item.price ? item.price + ' asking' : 'Price unavailable', item.source].filter(Boolean).join(' · ');
-    copy.append(title, info);
-    if (isHttps(item.image)) {
-      const image = document.createElement('img');
-      image.src = item.image;
-      image.alt = '';
-      image.loading = 'lazy';
-      row.append(image);
-    }
-    row.append(copy);
-    return row;
-  }));
+  const {likely,similar,range} = compareListings(items);
+  $('comparison-price').textContent = range ? range + ' asking' : 'Price unavailable';
+  $('comparison-count').textContent = likely.length === 1 ? '1 likely match' : likely.length + ' likely matches';
+  $('list').replaceChildren(...likely.map(listingRow));
+  $('similar-group').hidden = similar.length === 0;
+  $('similar-list').replaceChildren(...similar.map(listingRow));
+}
+
+function listingRow(item) {
+  const row = document.createElement('li');
+  const copy = document.createElement('div');
+  copy.className = 'listing-copy';
+  const title = document.createElement(isHttps(item.link) ? 'a' : 'strong');
+  title.textContent = item.title;
+  if (title.tagName === 'A') {
+    title.href = item.link;
+    title.target = '_blank';
+    title.rel = 'noopener noreferrer';
+  }
+  const info = document.createElement('small');
+  const merchant = item.seller ? [item.seller,item.source].filter(Boolean).join(' on ') : item.source || 'Source unavailable';
+  info.textContent = merchant + ' · ' + (item.condition || 'Condition unavailable');
+  copy.append(title, info);
+  if (isHttps(item.image)) {
+    const image = document.createElement('img');
+    image.src = item.image;
+    image.alt = '';
+    image.loading = 'lazy';
+    row.append(image);
+  }
+  const price = document.createElement('span');
+  price.className = 'listing-price';
+  if (Number.isFinite(priceValue(item))) {
+    price.textContent = item.price;
+    const label = document.createElement('small');
+    label.textContent = 'asking';
+    price.append(label);
+  } else {
+    price.textContent = 'No price';
+  }
+  row.append(copy,price);
+  return row;
 }
 let currentMatches = [], currentFoundAt;
 match.onclick = () => {
@@ -163,7 +255,7 @@ $('history-button').onclick = () => {
     const top = entry.matches[0];
     button.className = 'history-entry';
     button.textContent = top?.title ?? 'No U.S. visual matches';
-    detail.textContent = [dateFormat.format(entry.date),top?.price].filter(Boolean).join(' · ');
+    detail.textContent = [dateFormat.format(entry.date),compareListings(entry.matches).range].filter(Boolean).join(' · ');
     button.append(detail);
     button.disabled = !entry.matches.length;
     button.onclick = () => {

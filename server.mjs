@@ -8,8 +8,11 @@ const page = await readFile(new URL('./index.html', import.meta.url));
 const key = process.env.SERPAPI_KEY;
 const demo = process.env.DEMO === '1';
 const samples = [
-  {title:'Vintage amber glass pitcher', source:'Demo dealer', price:'$45'},
-  {title:'Amber pressed glass jug', source:'Demo shop', price:'$32'}
+  {title:'Vintage amber glass pitcher', source:'Demo dealer', price:'$45.00', condition:'Used'},
+  {title:'Amber glass pitcher vintage', source:'Demo market', price:'$38.00', condition:'Good'},
+  {title:'Vintage amber glass pitcher', source:'Demo shop', price:'$52.00'},
+  {title:'Vintage green glass pitcher', source:'Demo dealer', price:'$32.00', condition:'Used'},
+  {title:'Amber pressed glass jug', source:'Demo market', price:'$29.00', condition:'Fair'}
 ];
 const recent = [];
 let active = 0;
@@ -36,7 +39,7 @@ function localizeMatches(items) {
       if (!Number.isFinite(number)) return [];
       price = usd.format(number);
     }
-    return [{title:item.title, source:item.source, price, link:item.link, image:item.thumbnail}];
+    return [{title:item.title, source:item.source, price, condition:typeof item.condition === 'string' ? item.condition.trim() || undefined : undefined, link:item.link, image:item.thumbnail}];
   });
 }
 
