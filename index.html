@@ -51,6 +51,8 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 #comparison-summary{padding:14px 0;border-bottom:1px solid var(--line)}
 #comparison-summary strong{display:block;color:var(--accent);font-size:24px;letter-spacing:-.03em}
 #comparison-summary small{color:var(--muted)}
+#amazon-filter{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;color:var(--paper)}
+#amazon-filter input{width:16px;height:16px;accent-color:var(--accent)}
 .comparison-group h3{margin:17px 0 2px;font-size:17px}
 .comparison-group > p{margin:4px 0;color:var(--muted);font-size:13px}
 .comparison-group li{align-items:flex-start}
@@ -76,7 +78,7 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 </section>
 <footer><p id="status" role="status">Center an item to find visual matches.</p><button class="secondary" id="scan-mode" type="button" aria-label="Auto scan" aria-pressed="true">Auto scan</button><button class="muted" id="sample" hidden>Try demo</button></footer>
 </main>
-<dialog id="results"><header><h2>Compare listings</h2><form method="dialog"><button>Close</button></form></header><div id="comparison-summary"><strong id="comparison-price"></strong><small id="comparison-count"></small><p id="results-origin" hidden></p></div>
+<dialog id="results"><header><h2>Compare listings</h2><form method="dialog"><button>Close</button></form></header><div id="comparison-summary"><strong id="comparison-price"></strong><small id="comparison-count"></small><p id="results-origin" hidden></p><label id="amazon-filter" hidden><input id="hide-amazon" type="checkbox"> Hide Amazon listings</label></div>
 <section class="comparison-group"><h3>Likely matches</h3><p>Listings that closely match the top result.</p><ul id="list"></ul></section>
 <section class="comparison-group" id="similar-group" hidden><h3>Similar items</h3><p>These may differ in style, size, or version.</p><ul id="similar-list"></ul></section></dialog>
 <dialog id="history"><header><h2>Search history</h2><form method="dialog"><button class="secondary">Close</button></form></header><section id="sharing-settings" hidden><label><input id="share-matches" type="checkbox" aria-describedby="sharing-note"> Contribute to the shared index</label><p id="sharing-note">Save a visual fingerprint and listing results for other testers. Camera images stay out of the index.</p></section><p id="history-empty">Completed searches will appear here.</p><ul id="history-list"></ul></dialog>
@@ -88,10 +90,22 @@ const maxCropEdge = 384;
 const tapSurface = $("tap-surface"), tapMarker = $("tap-marker"), modeButton = $("scan-mode");
 const outline = $('scan-outline');
 const detection = document.createElement('canvas');
-const grid = 72;
-detection.width = detection.height = grid;
-const detectionContext = detection.getContext('2d',{willReadFrequently:true});
-let outlineTimer, pendingScan;
+const segmentationEdge = 480;
+const detectionContext = detection.getContext('2d');
+const visionPackage = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3';
+const modelPath = 'https://huggingface.co/litert-community/MediaPipe-InteractiveSegmenter-MagicTouch/resolve/61de3ef0dcf18e1ad21636bb206439dff5cf516d/interactive_segmentation.task';
+const positiveBrush = 1; // MediaPipe BrushMode.POSITIVE
+let outlineTimer, pendingScan, outlineRequest = 0, segmenter, segmenterReady;
+function loadSegmenter() {
+  segmenterReady ??= import(visionPackage + '/vision_bundle.mjs').then(async vision => {
+    const files = await vision.FilesetResolver.forVisionTasks(visionPackage + '/wasm');
+    segmenter = await vision.InteractiveSegmenter.createFromOptions(files,{
+      baseOptions:{modelAssetPath:modelPath}
+    });
+    return segmenter;
+  }).catch(() => null);
+  return segmenterReady;
+}
 let autoScan = true;
 try { autoScan = localStorage.getItem("thrift-lens-mode") !== "tap"; } catch {}
 const historyKey = "thrift-lens-history-v1";
@@ -159,8 +173,26 @@ function listingKey(item) {
   }
 }
 
+function isAmazon(item) {
+  if (!item) return false;
+  if (/^amazon(?:[. ]|$)/i.test(item.source?.trim() ?? '')) return true;
+  try {
+    return /(?:^|\.)amazon\.[a-z.]+$/i.test(new URL(item.link).hostname);
+  } catch {
+    return false;
+  }
+}
+
+function listingRange(items) {
+  const prices = items.map(priceValue).filter(Number.isFinite);
+  if (!prices.length) return undefined;
+  const low = Math.min(...prices), high = Math.max(...prices);
+  return low === high ? formatUsd.format(low) : formatUsd.format(low) + '–' + formatUsd.format(high);
+}
+
 function compareListings(items) {
-  const first = titleFeatures(items[0]?.title ?? '');
+  const anchor = items[0];
+  const first = titleFeatures(anchor?.title ?? '');
   const likely = [], similar = [], seen = new Set();
   for (const [index,item] of items.entries()) {
     const key = listingKey(item);
@@ -170,10 +202,10 @@ function compareListings(items) {
     group.push(item);
   }
   likely.sort((a,b) => priceValue(a)-priceValue(b));
-  const prices = likely.map(priceValue).filter(Number.isFinite);
-  const low = prices[0], high = prices.at(-1);
-  const range = low === undefined ? undefined : low === high ? formatUsd.format(low) : formatUsd.format(low) + '–' + formatUsd.format(high);
-  return {likely,similar,range};
+  const range = listingRange(likely);
+  const preferred = isAmazon(anchor) ? items.slice(1,6).find(item => !isAmazon(item) && likelySame(first,titleFeatures(item.title))) : undefined;
+  similar.sort((a,b) => Number(isAmazon(a))-Number(isAmazon(b)));
+  return {likely,similar,range,top:preferred ?? anchor};
 }
 
 function showMatches(items, hint, foundAt) {
@@ -181,9 +213,8 @@ function showMatches(items, hint, foundAt) {
     say(hint || 'No U.S. visual matches. Try another angle.');
     return;
   }
-  const top = items[0];
+  const {range,top} = compareListings(items);
   const detail = document.createElement('small');
-  const {range} = compareListings(items);
   detail.textContent = (foundAt ? 'Shared match' : 'Likely match') + ' · ' + (range ? range + ' asking' : 'Price unavailable');
   const title = document.createElement('span');
   title.className = 'match-title';
@@ -193,13 +224,26 @@ function showMatches(items, hint, foundAt) {
   say(foundAt ? 'Shared results found ' + sharedDate.format(foundAt) : items.length === 1 ? '1 visual match' : items.length + ' visual matches');
 }
 
+let displayedResults;
+$('hide-amazon').onchange = () => {
+  if (displayedResults) renderResults(displayedResults.items,displayedResults.foundAt);
+};
+
 function renderResults(items, foundAt) {
+  displayedResults = {items,foundAt};
+  const hasAmazon = items.some(isAmazon);
+  $('amazon-filter').hidden = !hasAmazon;
   const origin = $('results-origin');
   origin.hidden = !foundAt;
   origin.textContent = foundAt ? 'Shared results found ' + sharedDate.format(foundAt) : '';
-  const {likely,similar,range} = compareListings(items);
+  const comparison = compareListings(items);
+  const hideAmazon = hasAmazon && $('hide-amazon').checked;
+  const keep = item => !hideAmazon || !isAmazon(item);
+  const likely = comparison.likely.filter(keep);
+  const similar = comparison.similar.filter(keep);
+  const range = listingRange(likely);
   $('comparison-price').textContent = range ? range + ' asking' : 'Price unavailable';
-  $('comparison-count').textContent = likely.length === 1 ? '1 likely match' : likely.length + ' likely matches';
+  $('comparison-count').textContent = likely.length === 1 ? '1 likely match' : likely.length ? likely.length + ' likely matches' : 'No likely matches with this filter';
   $('list').replaceChildren(...likely.map(listingRow));
   $('similar-group').hidden = similar.length === 0;
   $('similar-list').replaceChildren(...similar.map(listingRow));
@@ -262,10 +306,10 @@ $('history-button').onclick = () => {
     const row = document.createElement('li');
     const button = document.createElement('button');
     const detail = document.createElement('small');
-    const top = entry.matches[0];
+    const {top,range} = compareListings(entry.matches);
     button.className = 'history-entry';
     button.textContent = top?.title ?? 'No U.S. visual matches';
-    detail.textContent = [dateFormat.format(entry.date),compareListings(entry.matches).range].filter(Boolean).join(' · ');
+    detail.textContent = [dateFormat.format(entry.date),range].filter(Boolean).join(' · ');
     button.append(detail);
     button.disabled = !entry.matches.length;
     button.onclick = () => {
@@ -340,20 +384,20 @@ function cropAt(x, y, fractionWidth, fractionHeight) {
   return [left,top,width,height];
 }
 
-function signatureFor(crop) {
-  comparisonContext.drawImage(video,...crop,0,0,comparison.width,comparison.height);
+function signatureFor(crop, source = video) {
+  comparisonContext.drawImage(source,...crop,0,0,comparison.width,comparison.height);
   return comparisonContext.getImageData(0,0,comparison.width,comparison.height).data;
 }
 
-function prepareUpload(crop) {
+function prepareUpload(crop, source = video) {
   const width = crop[2], height = crop[3];
   const cropScale = Math.min(1,maxCropEdge/Math.max(width,height));
   canvas.width = Math.max(1,Math.round(width*cropScale));
   canvas.height = Math.max(1,Math.round(height*cropScale));
-  context.drawImage(video,...crop,0,0,canvas.width,canvas.height);
+  context.drawImage(source,...crop,0,0,canvas.width,canvas.height);
 }
 
-function scanCrop(crop, signature, hint) {
+function scanCrop(crop, signature, hint, source = video) {
   const cropAspect = crop[2]/crop[3];
   const sameView = entry => entry && Math.abs(Math.log(cropAspect/entry.cropAspect)) < .12 &&
     difference(entry.signature,signature) < 5;
@@ -368,90 +412,94 @@ function scanCrop(crop, signature, hint) {
     saveHistory(cached.matches,cached.foundAt);
     return;
   }
-  prepareUpload(crop);
+  prepareUpload(crop,source);
   search(session,signature,hint,cropAspect);
 }
 
-function cellDistance(data, index, pixel) {
-  const offset = index*4;
-  return (Math.abs(data[offset]-pixel[0])+Math.abs(data[offset+1]-pixel[1])+Math.abs(data[offset+2]-pixel[2]))/3;
-}
+function selectMask(mask, width, height, x, y) {
+  const seedX = Math.min(width-1,Math.floor(x*width));
+  const seedY = Math.min(height-1,Math.floor(y*height));
+  let seed = seedY*width+seedX;
+  if (!mask[seed]) {
+    // Allow a tap a few pixels outside the object's visible edge.
+    let closest = 26;
+    for (let dy = -5; dy <= 5; dy++) {
+      for (let dx = -5; dx <= 5; dx++) {
+        const distance = dx*dx+dy*dy, column = seedX+dx, row = seedY+dy;
+        if (distance >= closest || column < 0 || row < 0 || column >= width || row >= height) continue;
+        const index = row*width+column;
+        if (mask[index]) {
+          closest = distance;
+          seed = index;
+        }
+      }
+    }
+    if (!mask[seed]) return null;
+  }
 
-function traceObject(data, size, x, y) {
-  const seed = Math.min(size-1,Math.floor(y*size))*size + Math.min(size-1,Math.floor(x*size));
-  const seedColor = data.subarray(seed*4,seed*4+3);
-  const mask = new Uint8Array(size*size);
-  const queue = [seed];
-  mask[seed] = 1;
-  let left = size, top = size, right = 0, bottom = 0;
-  for (let head = 0; head < queue.length; head++) {
-    const index = queue[head], row = Math.floor(index/size), column = index%size;
+  const component = new Uint8Array(mask.length);
+  const queue = new Int32Array(mask.length);
+  component[seed] = 1;
+  queue[0] = seed;
+  let length = 1;
+  let left = width, top = height, right = 0, bottom = 0;
+  function add(index) {
+    if (!mask[index] || component[index]) return;
+    component[index] = 1;
+    queue[length++] = index;
+  }
+  for (let head = 0; head < length; head++) {
+    const index = queue[head], column = index%width, row = Math.floor(index/width);
     left = Math.min(left,column); right = Math.max(right,column);
     top = Math.min(top,row); bottom = Math.max(bottom,row);
-    const neighbors = [
-      column > 0 ? index-1 : -1, column+1 < size ? index+1 : -1,
-      row > 0 ? index-size : -1, row+1 < size ? index+size : -1
-    ];
-    for (const neighbor of neighbors) {
-      if (neighbor < 0 || mask[neighbor] || cellDistance(data,neighbor,seedColor) > 34) continue;
-      if (cellDistance(data,neighbor,data.subarray(index*4,index*4+3)) > 32) continue;
-      mask[neighbor] = 1;
-      queue.push(neighbor);
-    }
+    if (column > 0) add(index-1);
+    if (column < width-1) add(index+1);
+    if (row > 0) add(index-width);
+    if (row < height-1) add(index+width);
   }
-  const width = right-left+1, height = bottom-top+1;
-  const area = width*height;
-  if (left < 1 || top < 1 || right >= size-1 || bottom >= size-1 ||
-      width < size*.13 || height < size*.13 || area > size*size*.68 ||
-      queue.length < area*.48 || queue.length < size*size*.025) return null;
-
-  const edges = [];
-  let gradient = 0;
-  for (const index of queue) {
-    const row = Math.floor(index/size), c = index%size;
-    const r = row+1, next = c+1;
-    const pixel = data.subarray(index*4,index*4+3);
-    const sides = [
-      [index-size,c,row,next,row],[index+1,next,row,next,r],
-      [index+size,next,r,c,r],[index-1,c,r,c,row]
-    ];
-    for (const [neighbor,x1,y1,x2,y2] of sides) {
-      if (mask[neighbor]) continue;
-      gradient += cellDistance(data,neighbor,pixel);
-      edges.push([x1/size,y1/size,x2/size,y2/size]);
-    }
-  }
-  if (gradient/edges.length < 25) return null;
-  const padX = Math.max(2,Math.round(width*.11)), padY = Math.max(2,Math.round(height*.11));
-  const x1 = Math.max(0,left-padX), x2 = Math.min(size,right+1+padX);
-  const y1 = Math.max(0,top-padY), y2 = Math.min(size,bottom+1+padY);
-  return {edges,bounds:[x1/size,y1/size,(x2-x1)/size,(y2-y1)/size]};
+  const objectWidth = right-left+1, objectHeight = bottom-top+1;
+  if (length < mask.length*.007 || length > mask.length*.85 || objectWidth < 10 || objectHeight < 10) return null;
+  const padding = Math.max(5,Math.round(Math.max(objectWidth,objectHeight)*.1));
+  const cropLeft = Math.max(0,left-padding), cropTop = Math.max(0,top-padding);
+  return {
+    component,width,height,
+    bounds:[cropLeft,cropTop,Math.min(width,right+1+padding)-cropLeft,Math.min(height,bottom+1+padding)-cropTop]
+  };
 }
 
-function drawScanOutline(crop, visible, object) {
-  const box = $('view').getBoundingClientRect();
-  outline.width = Math.round(box.width);
-  outline.height = Math.round(box.height);
-  const drawing = outline.getContext('2d');
-  drawing.strokeStyle = '#dbf598';
-  drawing.lineWidth = 2.5;
-  drawing.lineCap = 'round';
-  drawing.beginPath();
-  if (object) {
-    for (const [x1,y1,x2,y2] of object.edges) {
-      drawing.moveTo(x1*outline.width,y1*outline.height);
-      drawing.lineTo(x2*outline.width,y2*outline.height);
-    }
-  } else {
-    const [left,top,width,height] = crop;
-    drawing.setLineDash([6,6]);
-    drawing.rect((left-visible[0])/visible[2]*outline.width,(top-visible[1])/visible[3]*outline.height,
-      width/visible[2]*outline.width,height/visible[3]*outline.height);
+function detectObject(model, x, y) {
+  if (!model) return null;
+  model.setImage(detection);
+  const mask = model.segment([{brushMode:positiveBrush,point:[{x,y}],isCompleted:true}]);
+  try {
+    const foreground = Uint8Array.from(mask.getAsFloat32Array(),value => Number(value >= .5));
+    return selectMask(foreground,mask.width,mask.height,x,y);
+  } finally {
+    mask.close();
   }
-  drawing.stroke();
+}
+
+function drawScanOutline(object) {
+  if (!object) return;
+  const {component,width,height} = object;
+  outline.width = width;
+  outline.height = height;
+  const drawing = outline.getContext('2d');
+  const overlay = drawing.createImageData(width,height);
+  for (let index = 0; index < component.length; index++) {
+    if (!component[index]) continue;
+    const column = index%width;
+    const edge = column < 2 || column >= width-2 ||
+      !component[index-2] || !component[index+2] || !component[index-2*width] || !component[index+2*width];
+    const offset = index*4;
+    overlay.data[offset] = 219;
+    overlay.data[offset+1] = 245;
+    overlay.data[offset+2] = 152;
+    overlay.data[offset+3] = edge ? 245 : 56;
+  }
+  drawing.putImageData(overlay,0,0);
   outline.hidden = false;
-  clearTimeout(outlineTimer);
-  outlineTimer = setTimeout(() => { outline.hidden = true; tapMarker.hidden = true; },2000);
+  tapMarker.hidden = true;
 }
 
 function framingHint(pixels, x, y) {
@@ -481,6 +529,7 @@ function updateMode() {
   tapSurface.hidden = autoScan || !stream;
   tapMarker.hidden = true;
   outline.hidden = true;
+  outlineRequest++;
   clearTimeout(outlineTimer);
 }
 
@@ -493,10 +542,11 @@ modeButton.onclick = () => {
   anchor = searched = undefined;
   stableSince = retryAfter = 0;
   updateMode();
+  if (!autoScan) void loadSegmenter();
   say(autoScan ? 'Center an item and hold steady.' : 'Tap an item in the camera view to scan.');
 };
 
-tapSurface.onclick = event => {
+tapSurface.onclick = async event => {
   if (!stream || autoScan || video.readyState < 2) return;
   if (!lookup && Date.now() < retryAfter) {
     say('Search is retrying shortly. Tap again in a moment.');
@@ -508,19 +558,42 @@ tapSurface.onclick = event => {
   tapMarker.style.left = (x*100)+'%';
   tapMarker.style.top = (y*100)+'%';
   tapMarker.hidden = false;
+  const requestId = ++outlineRequest;
+  const currentSession = session;
+  outline.hidden = true;
+  clearTimeout(outlineTimer);
   const visible = cropAt(.5,.5,1,1);
-  detectionContext.drawImage(video,...visible,0,0,grid,grid);
-  const object = traceObject(detectionContext.getImageData(0,0,grid,grid).data,grid,x,y);
-  let crop = cropAt(x,y,.65,.52);
-  if (object) {
-    const [left,top,width,height] = object.bounds;
-    crop = [visible[0]+left*visible[2],visible[1]+top*visible[3],width*visible[2],height*visible[3]];
+  const scale = Math.min(1,segmentationEdge/Math.max(visible[2],visible[3]));
+  detection.width = Math.max(1,Math.round(visible[2]*scale));
+  detection.height = Math.max(1,Math.round(visible[3]*scale));
+  detectionContext.drawImage(video,...visible,0,0,detection.width,detection.height);
+  let model = segmenter;
+  if (!model) {
+    say('Loading item outline…');
+    let deadline;
+    model = await Promise.race([loadSegmenter(),new Promise(resolve => {
+      deadline = setTimeout(() => resolve(null),2500);
+    })]);
+    clearTimeout(deadline);
   }
-  drawScanOutline(crop,visible,object);
-  const pixels = signatureFor(crop);
-  scanCrop(crop,pixels,object ? undefined : framingHint(pixels,x,y));
+  if (requestId !== outlineRequest || currentSession !== session) return;
+  let object;
+  try { object = detectObject(model,x,y); } catch {}
+  drawScanOutline(object);
+  outlineTimer = setTimeout(() => { outline.hidden = true; tapMarker.hidden = true; },2200);
+
+  const fallbackWidth = detection.width*.65, fallbackHeight = detection.height*.52;
+  const fallback = [
+    Math.max(0,Math.min(detection.width-fallbackWidth,x*detection.width-fallbackWidth/2)),
+    Math.max(0,Math.min(detection.height-fallbackHeight,y*detection.height-fallbackHeight/2)),
+    fallbackWidth,fallbackHeight
+  ];
+  const crop = object ? object.bounds.map((value,index) => value * (index%2 ? detection.height/object.height : detection.width/object.width)) : fallback;
+  const pixels = signatureFor(crop,detection);
+  scanCrop(crop,pixels,object ? undefined : framingHint(pixels,x,y),detection);
 };
 updateMode();
+if (!autoScan) void loadSegmenter();
 
 setInterval(() => {
   if (!autoScan || !stream || document.hidden || results.open || history.open || video.readyState < 2) {
@@ -565,6 +638,7 @@ camera.onclick = async () => {
   if (opening) return;
   opening = true;
   camera.disabled = true;
+  void loadSegmenter();
   try {
     const config = await fetch('/status').then(response => response.json());
     if (!config.ready) {

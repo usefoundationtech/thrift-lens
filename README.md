@@ -8,10 +8,11 @@ Install Node.js 22 or newer. Copy .env.example to .env and set SERPAPI_KEY. Run 
 
 Set DEMO=1 in .env for sample results without a key. Try demo exercises the match card and results without a camera. Demo prices are fictional.
 
-Use the Auto scan control to switch to Tap to scan. The guide disappears and tapping an item outlines a detected region and searches its crop. When the boundary is unclear, a dashed outline shows the wider area being searched. The app offers framing hints based on the crop and tap location. In Auto scan, a steady center crop triggers the lookup. Both modes send a cropped JPEG to SerpApi. Before opening a live deployment to the public, restrict access to trusted testers to protect the search quota.
+Use the Auto scan control to switch to Tap to scan. The guide disappears and tapping an item outlines a detected region and searches its crop. The on-device segmentation model highlights the visible shape and supplies the crop. If segmentation cannot resolve a shape, the tap marker remains while a wider crop is searched. The app offers framing hints based on the crop and tap location. In Auto scan, a steady center crop triggers the lookup. Both modes send a cropped JPEG to SerpApi. Before opening a live deployment to the public, restrict access to trusted testers to protect the search quota.
 
 
 ## Shared index
 
 The protected preview uses private Vercel Blob storage for recent U.S. matches. History includes an opt-in control for contributing new matches. The app stores a visual fingerprint, listing metadata, and the original lookup time. Shared entries are eligible for reuse for 24 hours and the index keeps up to 60 recent entries within a 512 KB limit. It works best with nearly identical views. Uncertain matches and storage errors fall back to SerpApi. Local runs continue to work without Blob credentials.
+
 
