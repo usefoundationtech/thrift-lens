@@ -45,6 +45,10 @@ li a{color:var(--paper);font-weight:600;text-underline-offset:3px}
 li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 .history-entry{width:100%;background:none;text-align:left;color:var(--paper);border-radius:0;padding:0 16px 0 0}
 .history-entry small{font-weight:400}
+#sharing-settings{border-bottom:1px solid var(--line);padding:13px 0}
+#sharing-settings label{display:flex;align-items:center;gap:9px;font-weight:650}
+#sharing-settings input{width:18px;height:18px;accent-color:var(--accent)}
+#sharing-settings p,#results-origin{color:var(--muted);font-size:13px;margin:6px 0}
 @media(max-height:540px){main{gap:8px;padding:8px 12px}#match{top:27%;padding-block:8px}}
 </style>
 <main>
@@ -58,8 +62,8 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 </section>
 <footer><p id="status" role="status">Center an item to find visual matches.</p><button class="secondary" id="scan-mode" type="button" aria-label="Auto scan" aria-pressed="true">Auto scan</button><button class="muted" id="sample" hidden>Try demo</button></footer>
 </main>
-<dialog id="results"><header><h2>Visual matches</h2><form method="dialog"><button>Close</button></form></header><ul id="list"></ul></dialog>
-<dialog id="history"><header><h2>Search history</h2><form method="dialog"><button class="secondary">Close</button></form></header><p id="history-empty">Completed searches will appear here.</p><ul id="history-list"></ul></dialog>
+<dialog id="results"><header><h2>Visual matches</h2><form method="dialog"><button>Close</button></form></header><p id="results-origin" hidden></p><ul id="list"></ul></dialog>
+<dialog id="history"><header><h2>Search history</h2><form method="dialog"><button class="secondary">Close</button></form></header><section id="sharing-settings" hidden><label><input id="share-matches" type="checkbox" aria-describedby="sharing-note"> Contribute to the shared index</label><p id="sharing-note">Save a visual fingerprint and listing results for other testers. Camera images stay out of the index.</p></section><p id="history-empty">Completed searches will appear here.</p><ul id="history-list"></ul></dialog>
 <script>
 const $ = id => document.getElementById(id);
 const video = $('video'), camera = $('camera'), match = $('match'), results = $('results');
@@ -71,6 +75,12 @@ try { autoScan = localStorage.getItem("thrift-lens-mode") !== "tap"; } catch {}
 const historyKey = "thrift-lens-history-v1";
 const history = $("history");
 const recentMatches = [];
+const shareMatches = $('share-matches');
+const sharedDate = new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeStyle:'short'});
+try { shareMatches.checked = localStorage.getItem('thrift-lens-share') === '1'; } catch {}
+shareMatches.onchange = () => {
+  try { localStorage.setItem('thrift-lens-share',shareMatches.checked ? '1' : '0'); } catch {}
+};
 let historyEntries = [];
 try { historyEntries = JSON.parse(localStorage.getItem(historyKey)) ?? []; } catch {}
 if (!Array.isArray(historyEntries)) historyEntries = [];
@@ -83,24 +93,27 @@ let stream, opening = false, session = 0, anchor, stableSince = 0, searched, loo
 const say = message => { $('status').textContent = message; };
 const isHttps = value => typeof value === 'string' && value.startsWith('https://');
 
-function showMatches(items, hint) {
+function showMatches(items, hint, foundAt) {
   if (!items.length) {
     say(hint || 'No U.S. visual matches. Try another angle.');
     return;
   }
   const top = items[0];
   const detail = document.createElement('small');
-  detail.textContent = top.price ? 'Likely match · ' + top.price + ' asking' : 'Likely match · Price unavailable';
+  detail.textContent = (foundAt ? 'Shared match' : 'Likely match') + ' · ' + (top.price ? top.price + ' asking' : 'Price unavailable');
   const title = document.createElement('span');
   title.className = 'match-title';
   title.textContent = top.title;
   match.replaceChildren(title, detail);
   match.hidden = false;
-  renderResults(items);
-  say(items.length === 1 ? '1 visual match' : items.length + ' visual matches');
+  renderResults(items,foundAt);
+  say(foundAt ? 'Shared results found ' + sharedDate.format(foundAt) : items.length === 1 ? '1 visual match' : items.length + ' visual matches');
 }
 
-function renderResults(items) {
+function renderResults(items, foundAt) {
+  const origin = $('results-origin');
+  origin.hidden = !foundAt;
+  origin.textContent = foundAt ? 'Shared results found ' + sharedDate.format(foundAt) : '';
   $('list').replaceChildren(...items.map(item => {
     const row = document.createElement('li');
     const copy = document.createElement('div');
@@ -125,14 +138,14 @@ function renderResults(items) {
     return row;
   }));
 }
-let currentMatches = [];
+let currentMatches = [], currentFoundAt;
 match.onclick = () => {
-  renderResults(currentMatches);
+  renderResults(currentMatches,currentFoundAt);
   results.showModal();
 };
 
-function saveHistory(items) {
-  historyEntries.unshift({date:Date.now(), matches:items});
+function saveHistory(items, foundAt) {
+  historyEntries.unshift({date:Date.now(), matches:items, foundAt});
   try {
     localStorage.setItem(historyKey,JSON.stringify(historyEntries));
   } catch {
@@ -155,7 +168,7 @@ $('history-button').onclick = () => {
     button.disabled = !entry.matches.length;
     button.onclick = () => {
       history.close();
-      renderResults(entry.matches);
+      renderResults(entry.matches,entry.foundAt);
       results.showModal();
     };
     row.append(button);
@@ -182,19 +195,21 @@ async function search(currentSession, signature, hint) {
   try {
     const crop = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',.74));
     if (!crop) throw new Error('Could not read the camera frame.');
-    const response = await fetch('/match',{method:'POST',headers:{'Content-Type':'image/jpeg'},body:crop,signal:controller.signal});
+    const response = await fetch('/match',{method:'POST',headers:{'Content-Type':'image/jpeg','X-Share-Visual-Match':shareMatches.checked ? '1' : '0'},body:crop,signal:controller.signal});
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
     if (lookup === controller && session === currentSession) {
+      const foundAt = data.source === 'shared' ? data.foundAt : undefined;
       if (data.matches.length) {
         currentMatches = data.matches;
+        currentFoundAt = foundAt;
         if (signature) {
-          recentMatches.unshift({signature,matches:data.matches});
+          recentMatches.unshift({signature,matches:data.matches,foundAt});
           if (recentMatches.length > 12) recentMatches.pop();
         }
       }
-      showMatches(data.matches,hint);
-      if (signature) saveHistory(data.matches);
+      showMatches(data.matches,hint,foundAt);
+      if (signature) saveHistory(data.matches,foundAt);
     }
   } catch (error) {
     if (!controller.signal.aborted && session === currentSession) {
@@ -312,8 +327,9 @@ setInterval(() => {
     lookup?.abort();
     lookup = undefined;
     currentMatches = cached.matches;
-    showMatches(cached.matches);
-    saveHistory(cached.matches);
+    currentFoundAt = cached.foundAt;
+    showMatches(cached.matches,undefined,cached.foundAt);
+    saveHistory(cached.matches,cached.foundAt);
     return;
   }
   prepareUpload(crop);
@@ -372,6 +388,7 @@ camera.onclick = async () => {
 };
 window.addEventListener('pagehide',stopCamera);
 fetch('/status').then(response => response.json()).then(config => {
+  $('sharing-settings').hidden = !config.sharedIndex;
   if (!config.demo) return;
   $('sample').hidden = false;
   $('sample').onclick = () => {

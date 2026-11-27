@@ -6,6 +6,9 @@
     "start": "node --env-file-if-exists=.env server.mjs"
   },
   "dependencies": {
-    "franc-min": "6.2.0"
+    "@vercel/blob": "2.9.0",
+    "@vercel/functions": "3.11.4",
+    "franc-min": "6.2.0",
+    "jpeg-js": "0.4.4"
   }
 }

@@ -2,6 +2,8 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {francAll} from 'franc-min';
+import {waitUntil} from '@vercel/functions';
+import {fingerprint,findSharedMatch,readIndex,saveSharedMatch,sharedIndexEnabled} from './shared-index.mjs';
 const page = await readFile(new URL('./index.html', import.meta.url));
 const key = process.env.SERPAPI_KEY;
 const demo = process.env.DEMO === '1';
@@ -46,7 +48,7 @@ async function request(url, options, signal) {
 }
 
 export async function handleRequest(req,res) {
-  const pathname = new URL(req.url, 'http://localhost').pathname;
+  const {pathname,searchParams} = new URL(req.url, 'http://localhost');
   const json = (status, value) => {
     res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'});
     res.end(JSON.stringify(value));
@@ -55,9 +57,14 @@ export async function handleRequest(req,res) {
     res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'});
     return res.end(page);
   }
-  if (req.method === 'GET' && pathname === '/status') return json(200,{demo,ready:demo || Boolean(key)});
+  if (req.method === 'GET' && pathname === '/status') {
+    const status = {demo,ready:demo || Boolean(key),sharedIndex:!demo && sharedIndexEnabled};
+    if (status.sharedIndex && searchParams.get('check') === 'index') {
+      status.indexReachable = await readIndex(AbortSignal.timeout(1800)).then(() => true, () => false);
+    }
+    return json(200,status);
+  }
   if (req.method !== 'POST' || pathname !== '/match') return json(404,{error:'Page not found.'});
-  if (!demo && !key) return json(503,{error:'Live search needs a SerpApi key.'});
   if (req.headers['content-type'] !== 'image/jpeg') return json(415,{error:'Expected a JPEG crop.'});
   while (recent.length && Date.now()-recent[0]>60000) recent.shift();
   if (active >= 2 || recent.length >= 12) return json(429,{error:'Search limit reached. Try again shortly.'});
@@ -77,6 +84,21 @@ export async function handleRequest(req,res) {
     const image = Buffer.concat(chunks);
     if (image[0] !== 255 || image[1] !== 216) return json(400,{error:'Invalid JPEG crop.'});
     if (demo) return json(200,{matches:samples});
+    const signature = sharedIndexEnabled ? fingerprint(image) : null;
+    if (signature) {
+      const indexStart = performance.now();
+      try {
+        const index = await readIndex(AbortSignal.any([signal,AbortSignal.timeout(700)]));
+        const shared = findSharedMatch(index.entries,signature);
+        if (shared) {
+          res.setHeader('Server-Timing','shared-index;dur=' + Math.round(performance.now()-indexStart));
+          return json(200,{matches:shared.matches,source:'shared',foundAt:shared.foundAt});
+        }
+      } catch (error) {
+        console.warn('Shared index read skipped:',error.name);
+      }
+    }
+    if (!key) return json(503,{error:'Live search needs a SerpApi key.'});
     const form = new FormData();
     form.set('api_key',key);
     form.set('image',new Blob([image],{type:'image/jpeg'}),'item.jpg');
@@ -88,7 +110,13 @@ export async function handleRequest(req,res) {
     const result = await request('https://serpapi.com/search.json?'+query,undefined,signal);
     const searchFinished = performance.now();
     res.setHeader('Server-Timing', 'image-upload;dur=' + Math.round(searchStarted-uploadStarted) + ', lens;dur=' + Math.round(searchFinished-searchStarted));
-    json(200,{matches:localizeMatches(result.visual_matches ?? [])});
+    const matches = localizeMatches(result.visual_matches ?? []);
+    if (signature && matches.length && req.headers['x-share-visual-match'] === '1' && !signal.aborted) {
+      waitUntil(saveSharedMatch({fingerprint:signature,matches,foundAt:Date.now()}).catch(error => {
+        console.warn('Shared index write skipped:',error.name);
+      }));
+    }
+    json(200,{matches});
   } catch {
     if (!res.destroyed) json(502,{error:'Visual search is temporarily unavailable.'});
   } finally {
