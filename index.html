@@ -2,33 +2,38 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#171b17">
+<meta name="theme-color" content="#111119">
 <title>Thrift Lens</title>
 <style>
-:root{color-scheme:dark;--base:#101815;--panel:#192520;--paper:#f2f2e7;--muted:#a7b6aa;--accent:#dbf598;--line:#ffffff1a}
+:root{color-scheme:dark;--base:#111119;--panel:#1e202b;--paper:#f8f7ff;--muted:#b4b5c6;--accent:#d7f99b;--line:#ffffff20}
 *{box-sizing:border-box}
-body{margin:0;background:var(--base);color:var(--paper);font:15px system-ui,sans-serif}
+body{margin:0;background:radial-gradient(ellipse at top,#222235,var(--base) 55%);color:var(--paper);font:15px system-ui,sans-serif}
 main{width:min(100%,640px);height:100dvh;min-height:470px;margin:auto;padding:max(16px,env(safe-area-inset-top)) 16px max(14px,env(safe-area-inset-bottom));display:grid;grid-template-rows:auto 1fr auto;gap:14px}
 header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:10px}
 h1,h2{margin:0;letter-spacing:-.045em}
-h1{font:700 clamp(25px,6vw,36px) Georgia,serif;letter-spacing:-.035em}
+h1{font:760 clamp(24px,6vw,34px) system-ui,sans-serif;letter-spacing:-.065em}
 button,a{font:inherit}
 button{cursor:pointer;border:1px solid transparent;border-radius:100px;background:var(--accent);color:#202819;padding:10px 14px;font-weight:700;min-height:44px}
 button:focus-visible,a:focus-visible{outline:2px solid #92ccff;outline-offset:3px}
 button:disabled{opacity:.55;cursor:wait}
 [hidden]{display:none!important}
 .secondary,.muted{border-color:var(--line);background:var(--panel);color:var(--paper)}
-#view{position:relative;isolation:isolate;min-height:0;overflow:hidden;border-radius:28px;background:radial-gradient(ellipse at 50% 56%,#354838,#1b2a22 48%,#111b16 84%);border:1px solid #ffffff26;box-shadow:0 20px 64px #0004}
+#view{position:relative;isolation:isolate;min-height:0;overflow:hidden;border-radius:28px;background:radial-gradient(ellipse at 42% 42%,#393756,#242536 45%,#14151e 85%);border:1px solid #ffffff26;box-shadow:0 20px 64px #0004}
 video{width:100%;height:100%;position:absolute;object-fit:cover;inset:0}
 #target{position:absolute;width:62%;height:47%;left:19%;top:28%;border:1px solid #f1ffd047;border-radius:23px;box-shadow:0 0 0 200vmax #0c18163d;pointer-events:none}
 #target i{position:absolute;width:26px;height:26px;border:3px solid var(--accent);border-radius:12px 0 0; border-right:0;border-bottom:0;top:-1px;left:-1px}
 #target i:nth-child(2){left:auto;right:-1px;transform:rotate(90deg)}
 #target i:nth-child(3){left:auto;top:auto;right:-1px;bottom:-1px;transform:rotate(180deg)}
 #target i:nth-child(4){top:auto;bottom:-1px;transform:rotate(270deg)}
-#match{position:absolute;top:25%;left:50%;transform:translate(-50%,-100%);width:min(87%,400px);min-height:58px;padding:11px 42px 11px 15px;text-align:left;border-radius:16px;box-shadow:0 8px 28px #0008;background:#e8f8bd;color:#1b2b18}
+#match{position:absolute;top:25%;left:50%;transform:translate(-50%,-100%);width:min(87%,400px);min-height:58px;padding:11px 42px 11px 15px;text-align:left;border-radius:16px;border:1px solid #ffffff38;box-shadow:0 10px 30px #0008;background:#1d2031f2;color:var(--paper);backdrop-filter:blur(14px)}
 #match::after{content:'›';position:absolute;right:16px;top:50%;transform:translateY(-50%);font-size:28px}
 .match-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.2}
-#match small{display:block;margin-top:4px;color:#3a5231;font-size:12px}
+#match small{display:block;margin-top:4px;color:var(--accent);font-size:12px;font-weight:720}
+#verification{position:absolute;z-index:2;inset:auto 12px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 14px;border:1px solid #b9b0ff51;border-radius:18px;background:#23243cee;box-shadow:0 8px 28px #0007;backdrop-filter:blur(14px)}
+#verification strong{display:block;font-size:15px}
+#verification p{margin:4px 0 0;font-size:12px;color:#d3d0e8}
+#verification button{flex-shrink:0;font-size:12px}
+#scan-mode[aria-pressed=true]{color:var(--accent);border-color:#d7f99557}
 #scan-mode,#view-matches{flex-shrink:0;font-size:13px;min-width:108px}
 #tap-surface{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;border-radius:0;background:transparent;touch-action:manipulation}
 #scan-outline{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 0 6px #dbf5987a);animation:trace-in .22s ease-out}
@@ -86,6 +91,10 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 <canvas id="scan-outline" aria-hidden="true" hidden></canvas>
 <div id="tap-marker" aria-hidden="true" hidden></div>
 <button id="match" hidden></button>
+<div id="verification" hidden>
+  <div role="status"><strong id="verification-title">Rotate camera around item</strong><p id="verification-detail">Keep the item centered, then hold still.</p></div>
+  <button id="skip-angle" class="secondary" type="button">Skip</button>
+</div>
 </section>
 <footer><p id="status" role="status">Center an item to find visual matches.</p><button class="secondary" id="view-matches" hidden>View matches</button><button class="secondary" id="scan-mode" type="button" aria-label="Auto scan" aria-pressed="true">Auto scan</button><button class="muted" id="sample" hidden>Try demo</button></footer>
 </main>
@@ -262,9 +271,74 @@ function soldPriceRange(data) {
   return data.low === data.high ? formatUsd.format(data.low) : formatUsd.format(data.low) + '–' + formatUsd.format(data.high);
 }
 
+const confidenceThreshold = 75;
+let angleCheck;
+
+function identityFits(a,b) {
+  return a && b && likelySame(titleFeatures(a.title),titleFeatures(b.title));
+}
+
+function distinctive(item) {
+  const {words} = titleFeatures(item?.title ?? '');
+  return words.size >= 4 || [...words].some(word => /[a-z].*\d|\d.*[a-z]/i.test(word));
+}
+
+function matchEvidence(items) {
+  const top = items[0];
+  if (!top) return 0;
+  const supporting = items.slice(0,10).filter(item => identityFits(top,item) && listingKey(item));
+  const listings = new Set(supporting.map(listingKey));
+  const sources = new Set(supporting.map(item => {
+    try { return new URL(item.link).hostname.replace(/^www\./,''); } catch { return ''; }
+  }));
+  return 40 + (distinctive(top) ? 13 : 0) + Math.min(3,Math.max(0,listings.size-1))*9 + (sources.size >= 2 ? 10 : 0);
+}
+
+function agreeAcrossAngles(first,second) {
+  if (!second.length) return null;
+  if (!first.length) return matchEvidence(second) >= confidenceThreshold ? second : null;
+  const winner = second.slice(0,3).find(item => distinctive(item) && identityFits(first[0],item));
+  if (!winner) return null;
+  const alternate = second[0];
+  if (!identityFits(winner,alternate) && matchEvidence(second) >= confidenceThreshold) return null;
+  return [winner,...second.filter(item => item !== winner),...first];
+}
+
+function hideAngleCheck() {
+  angleCheck = undefined;
+  $('verification').hidden = true;
+}
+
+function finishScan(items,hint,foundAt,signature,cropAspect,verified) {
+  currentMatches = items;
+  currentFoundAt = foundAt;
+  currentVerified = verified;
+  if (signature && items.length && verified) {
+    recentMatches.unshift({signature,cropAspect,matches:items,foundAt});
+    if (recentMatches.length > 12) recentMatches.pop();
+  }
+  showMatches(items,hint,foundAt,verified);
+  if (signature) saveHistory(items,foundAt,verified);
+}
+
+function skipAngleCheck() {
+  if (!angleCheck) return;
+  const {items,foundAt,reference,capturing} = angleCheck;
+  hideAngleCheck();
+  if (capturing) {
+    lookup?.abort();
+    lookup = pendingScan = undefined;
+  }
+  if (reference) searched = reference;
+  finishScan(items,'Try the label or start a new scan.',foundAt,reference,undefined,false);
+}
+$('skip-angle').onclick = skipAngleCheck;
+
 let cardRevision = 0;
-function showMatches(items, hint, foundAt) {
+function showMatches(items, hint, foundAt, verified = false) {
   if (!items.length) {
+    match.hidden = true;
+    $('view-matches').hidden = true;
     say(hint || 'No U.S. visual matches. Try another angle.');
     return;
   }
@@ -283,6 +357,10 @@ function showMatches(items, hint, foundAt) {
   };
   match.hidden = true;
   $('view-matches').hidden = false;
+  if (!verified) {
+    say('Match uncertain. View possible matches or scan again.');
+    return;
+  }
   if (range) showCard(range + ' used asking');
   say(foundAt ? 'Shared results found ' + sharedDate.format(foundAt) : items.length === 1 ? '1 visual match' : items.length + ' visual matches');
   if (!query || !soldCompsConfigured) return;
@@ -365,11 +443,11 @@ function updateSoldComps(query) {
 
 let displayedResults;
 $('include-amazon').onchange = () => {
-  if (displayedResults) renderResults(displayedResults.items,displayedResults.foundAt);
+  if (displayedResults) renderResults(displayedResults.items,displayedResults.foundAt,displayedResults.verified);
 };
 
-function renderResults(items, foundAt) {
-  displayedResults = {items,foundAt};
+function renderResults(items, foundAt, verified) {
+  displayedResults = {items,foundAt,verified};
   const hasAmazon = items.some(isAmazon);
   $('amazon-filter').hidden = !hasAmazon;
   const origin = $('results-origin');
@@ -379,7 +457,9 @@ function renderResults(items, foundAt) {
   const query = soldQuery(comparison.top);
   $('sold-comps').hidden = !query;
   if (query) $('ebay-sold-link').href = soldSearchLink(query);
-  updateSoldComps(query);
+  updateSoldComps(verified ? query : undefined);
+  $('sold-links').hidden = !verified;
+  if (!verified) $('sold-status').textContent = 'Match uncertain. Confirm the item before using sold prices.';
   const includeAmazon = $('include-amazon').checked;
   const keep = item => includeAmazon || !isAmazon(item);
   const priced = item => Number.isFinite(priceValue(item));
@@ -387,7 +467,7 @@ function renderResults(items, foundAt) {
   const similar = comparison.similar.filter(item => keep(item) && priced(item));
   const unpriced = [...comparison.likely,...comparison.similar].filter(item => keep(item) && !priced(item));
   const {range} = comparison;
-  $('comparison-price').textContent = range ? range + ' used asking' : 'Used price unavailable';
+  $('comparison-price').textContent = verified ? (range ? range + ' used asking' : 'Used price unavailable') : 'Possible matches';
   $('comparison-count').textContent = likely.length === 1 ? '1 likely match' : likely.length ? likely.length + ' likely matches' : 'No priced likely matches';
   $('list').replaceChildren(...likely.map(listingRow));
   $('similar-group').hidden = similar.length === 0;
@@ -431,16 +511,16 @@ function listingRow(item) {
   row.append(copy,price);
   return row;
 }
-let currentMatches = [], currentFoundAt;
+let currentMatches = [], currentFoundAt, currentVerified = false;
 match.onclick = $('view-matches').onclick = () => {
-  renderResults(currentMatches,currentFoundAt);
+  renderResults(currentMatches,currentFoundAt,currentVerified);
   results.showModal();
 };
 
-function saveHistory(items, foundAt) {
+function saveHistory(items, foundAt, verified) {
   const saved = items.filter(item => item.provider !== 'ebay');
   if (items.length && !saved.length) return;
-  historyEntries.unshift({date:Date.now(), matches:saved, foundAt});
+  historyEntries.unshift({date:Date.now(), matches:saved, foundAt, verified});
   try {
     localStorage.setItem(historyKey,JSON.stringify(historyEntries));
   } catch {
@@ -458,12 +538,12 @@ $('history-button').onclick = () => {
     const {top,range} = compareListings(entry.matches);
     button.className = 'history-entry';
     button.textContent = top?.title ?? 'No U.S. visual matches';
-    detail.textContent = [dateFormat.format(entry.date),range].filter(Boolean).join(' · ');
+    detail.textContent = [dateFormat.format(entry.date),entry.verified ? range : undefined].filter(Boolean).join(' · ');
     button.append(detail);
     button.disabled = !entry.matches.length;
     button.onclick = () => {
       history.close();
-      renderResults(entry.matches,entry.foundAt);
+      renderResults(entry.matches,entry.foundAt,entry.verified === true);
       results.showModal();
     };
     row.append(button);
@@ -481,14 +561,15 @@ function difference(first, second) {
   return total / (first.length * .75);
 }
 
-async function search(currentSession, signature, hint, cropAspect) {
+async function search(currentSession, signature, hint, cropAspect, followUp) {
+  const reference = stream && !followUp ? signatureFor(cropAt(.5,.515,.62,.47)) : undefined;
   cardRevision++;
   lookup?.abort();
   const controller = new AbortController();
   lookup = controller;
   pendingScan = {signature,cropAspect};
   if (!match.hidden) match.querySelector('small').textContent = 'Previous match';
-  say(hint ? 'Searching… ' + hint : 'Finding visual matches…');
+  say(followUp ? 'Checking the new angle…' : hint ? 'Searching… ' + hint : 'Finding visual matches…');
   try {
     const crop = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',.74));
     if (!crop) throw new Error('Could not read the camera frame.');
@@ -497,19 +578,33 @@ async function search(currentSession, signature, hint, cropAspect) {
     if (!response.ok) throw new Error(data.error);
     if (lookup === controller && session === currentSession) {
       const foundAt = data.source === 'shared' ? data.foundAt : undefined;
-      if (data.matches.length) {
+      if (followUp) {
+        const combined = agreeAcrossAngles(followUp.items,data.matches);
+        hideAngleCheck();
+        finishScan(combined ?? [...followUp.items,...data.matches],hint,foundAt ?? followUp.foundAt,signature,cropAspect,Boolean(combined));
+      } else if (reference && matchEvidence(data.matches) < confidenceThreshold) {
         currentMatches = data.matches;
         currentFoundAt = foundAt;
-        if (signature) {
-          recentMatches.unshift({signature,cropAspect,matches:data.matches,foundAt});
-          if (recentMatches.length > 12) recentMatches.pop();
-        }
+        currentVerified = false;
+        match.hidden = true;
+        $('view-matches').hidden = !data.matches.length;
+        const label = hint?.includes('move closer');
+        $('verification-title').textContent = label ? 'Move closer to the label' : 'Rotate camera around item';
+        $('verification-detail').textContent = label ? 'Center the maker’s mark or label, then hold still.' : 'Turn the item or move around it, then hold it centered. Show the label if you can.';
+        $('verification').hidden = false;
+        angleCheck = {items:data.matches,foundAt,reference,expiresAt:Date.now()+18000};
+        say('Another view will help identify this item.');
+      } else {
+        finishScan(data.matches,hint,foundAt,signature,cropAspect,true);
       }
-      showMatches(data.matches,hint,foundAt);
-      if (signature) saveHistory(data.matches,foundAt);
     }
   } catch (error) {
     if (!controller.signal.aborted && session === currentSession) {
+      if (followUp) {
+        hideAngleCheck();
+        finishScan(followUp.items,hint,followUp.foundAt,signature,cropAspect,false);
+        return;
+      }
       retryAfter = Date.now() + 10000;
       searched = undefined;
       say(error.message);
@@ -580,8 +675,9 @@ function scanCrop(crop, signature, hint, source = video, object) {
     lookup = pendingScan = undefined;
     currentMatches = cached.matches;
     currentFoundAt = cached.foundAt;
-    showMatches(cached.matches,undefined,cached.foundAt);
-    saveHistory(cached.matches,cached.foundAt);
+    currentVerified = true;
+    showMatches(cached.matches,undefined,cached.foundAt,true);
+    saveHistory(cached.matches,cached.foundAt,true);
     return;
   }
   prepareUpload(crop,source,object);
@@ -706,6 +802,7 @@ function updateMode() {
 }
 
 modeButton.onclick = () => {
+  hideAngleCheck();
   autoScan = !autoScan;
   cardRevision++;
   try { localStorage.setItem('thrift-lens-mode',autoScan ? 'auto' : 'tap'); } catch {}
@@ -720,7 +817,7 @@ modeButton.onclick = () => {
 };
 
 tapSurface.onclick = async event => {
-  if (!stream || autoScan || video.readyState < 2) return;
+  if (!stream || autoScan || video.readyState < 2 || angleCheck) return;
   if (!lookup && Date.now() < retryAfter) {
     say('Search is retrying shortly. Tap again in a moment.');
     return;
@@ -769,7 +866,7 @@ updateMode();
 if (!autoScan) void loadSegmenter();
 
 setInterval(() => {
-  if (!autoScan || !stream || document.hidden || results.open || history.open || video.readyState < 2) {
+  if ((!autoScan && !angleCheck) || !stream || document.hidden || results.open || history.open || video.readyState < 2) {
     anchor = undefined;
     return;
   }
@@ -781,6 +878,18 @@ setInterval(() => {
     stableSince = now;
   }
   const elapsed = now - stableSince;
+  if (angleCheck) {
+    if (angleCheck.capturing || lookup) return;
+    if (now >= angleCheck.expiresAt) { skipAngleCheck(); return; }
+    if (elapsed < 525 || difference(angleCheck.reference,pixels) < 18) return;
+    angleCheck.capturing = true;
+    $('verification-title').textContent = 'Checking the new angle';
+    $('verification-detail').textContent = 'Hold the item in view.';
+    searched = pixels;
+    prepareUpload(crop);
+    search(session,pixels,undefined,crop[2]/crop[3],angleCheck);
+    return;
+  }
   if (elapsed < (searched ? 700 : 325) || difference(searched,pixels) < 28 || now < retryAfter) return;
   searched = pixels;
 
@@ -788,6 +897,7 @@ setInterval(() => {
 },125);
 
 function stopCamera() {
+  hideAngleCheck();
   session++;
   cardRevision++;
   $('view-matches').hidden = true;
@@ -844,10 +954,10 @@ results.addEventListener('close',() => { shownSoldQuery = undefined; });
 window.addEventListener('pagehide',stopCamera);
 fetch('/status').then(response => response.json()).then(config => {
   soldCompsConfigured = Boolean(config.soldCompsConfigured);
-  if (soldCompsConfigured && currentMatches.length && !lookup) showMatches(currentMatches,undefined,currentFoundAt);
+  if (soldCompsConfigured && currentMatches.length && !lookup) showMatches(currentMatches,undefined,currentFoundAt,currentVerified);
   if (soldCompsConfigured && displayedResults) {
     shownSoldQuery = undefined;
-    updateSoldComps(soldQuery(compareListings(displayedResults.items).top));
+    updateSoldComps(displayedResults.verified ? soldQuery(compareListings(displayedResults.items).top) : undefined);
   }
   $('sharing-settings').hidden = !config.sharedIndex;
   if (!config.demo) return;
