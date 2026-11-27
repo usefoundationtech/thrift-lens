@@ -78,8 +78,8 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 </section>
 <footer><p id="status" role="status">Center an item to find visual matches.</p><button class="secondary" id="scan-mode" type="button" aria-label="Auto scan" aria-pressed="true">Auto scan</button><button class="muted" id="sample" hidden>Try demo</button></footer>
 </main>
-<dialog id="results"><header><h2>Compare listings</h2><form method="dialog"><button>Close</button></form></header><div id="comparison-summary"><strong id="comparison-price"></strong><small id="comparison-count"></small><p id="results-origin" hidden></p><label id="amazon-filter" hidden><input id="hide-amazon" type="checkbox"> Hide Amazon listings</label></div>
-<section class="comparison-group"><h3>Likely matches</h3><p>Listings that closely match the top result.</p><ul id="list"></ul></section>
+<dialog id="results"><header><h2>Compare listings</h2><form method="dialog"><button>Close</button></form></header><div id="comparison-summary"><strong id="comparison-price"></strong><small id="comparison-count"></small><p id="results-origin" hidden></p><label id="amazon-filter" hidden><input id="include-amazon" type="checkbox"> Include Amazon listings</label></div>
+<section class="comparison-group"><h3>Likely matches</h3><p>Used and resale listings appear first.</p><ul id="list"></ul></section>
 <section class="comparison-group" id="similar-group" hidden><h3>Similar items</h3><p>These may differ in style, size, or version.</p><ul id="similar-list"></ul></section></dialog>
 <dialog id="history"><header><h2>Search history</h2><form method="dialog"><button class="secondary">Close</button></form></header><section id="sharing-settings" hidden><label><input id="share-matches" type="checkbox" aria-describedby="sharing-note"> Contribute to the shared index</label><p id="sharing-note">Save a visual fingerprint and listing results for other testers. Camera images stay out of the index.</p></section><p id="history-empty">Completed searches will appear here.</p><ul id="history-list"></ul></dialog>
 <script>
@@ -183,6 +183,30 @@ function isAmazon(item) {
   }
 }
 
+
+const resaleSource = /\b(?:ebay|etsy|mercari|poshmark|depop|thredup|vinted|offerup|grailed|therealreal|ruby\s*lane|chairish|1stdibs|reverb|shopgoodwill|goodwillfinds)\b/i;
+const usedCondition = /\b(?:used|pre[ -]?owned|second[ -]?hand|previously owned|pre[ -]?loved)\b|^(?:like new|excellent|very good|good|fair|acceptable)(?: condition)?$/i;
+const unusedCondition = /\b(?:brand new|new with tags|new without tags|new in box|new old stock|unused|never used|not used|unopened|refurbished|renewed|remanufactured)\b|^new$/i;
+const usedTitle = /\b(?:pre[ -]?owned|second[ -]?hand|previously owned|pre[ -]?loved)\b|^used\s|\s[|–—(]\s*used\b|\s-\s*used\b|\bused\s*$/i;
+
+function isUsed(item) {
+  const condition = item.condition?.trim() ?? '';
+  if (unusedCondition.test(condition)) return false;
+  if (usedCondition.test(condition)) return true;
+  return !unusedCondition.test(item.title) && usedTitle.test(item.title);
+}
+
+function listingPriority(item) {
+  if (isAmazon(item)) return 3;
+  if (isUsed(item)) return 0;
+  if (resaleSource.test(item.source ?? '') || resaleSource.test(item.link?.split('/')[2] ?? '')) return 1;
+  return 2;
+}
+
+function usedPriceRange(items) {
+  return listingRange(items.filter(item => !isAmazon(item) && isUsed(item)));
+}
+
 function listingRange(items) {
   const prices = items.map(priceValue).filter(Number.isFinite);
   if (!prices.length) return undefined;
@@ -201,11 +225,9 @@ function compareListings(items) {
     const group = index === 0 || likelySame(first,titleFeatures(item.title)) ? likely : similar;
     group.push(item);
   }
-  likely.sort((a,b) => priceValue(a)-priceValue(b));
-  const range = listingRange(likely);
-  const preferred = isAmazon(anchor) ? items.slice(1,6).find(item => !isAmazon(item) && likelySame(first,titleFeatures(item.title))) : undefined;
-  similar.sort((a,b) => Number(isAmazon(a))-Number(isAmazon(b)));
-  return {likely,similar,range,top:preferred ?? anchor};
+  likely.sort((a,b) => listingPriority(a)-listingPriority(b) || priceValue(a)-priceValue(b));
+  similar.sort((a,b) => listingPriority(a)-listingPriority(b));
+  return {likely,similar,range:usedPriceRange(likely),top:likely[0] ?? anchor};
 }
 
 function showMatches(items, hint, foundAt) {
@@ -215,7 +237,7 @@ function showMatches(items, hint, foundAt) {
   }
   const {range,top} = compareListings(items);
   const detail = document.createElement('small');
-  detail.textContent = (foundAt ? 'Shared match' : 'Likely match') + ' · ' + (range ? range + ' asking' : 'Price unavailable');
+  detail.textContent = (foundAt ? 'Shared match' : 'Likely match') + ' · ' + (range ? range + ' used asking' : 'Used price unavailable');
   const title = document.createElement('span');
   title.className = 'match-title';
   title.textContent = top.title;
@@ -225,7 +247,7 @@ function showMatches(items, hint, foundAt) {
 }
 
 let displayedResults;
-$('hide-amazon').onchange = () => {
+$('include-amazon').onchange = () => {
   if (displayedResults) renderResults(displayedResults.items,displayedResults.foundAt);
 };
 
@@ -237,13 +259,13 @@ function renderResults(items, foundAt) {
   origin.hidden = !foundAt;
   origin.textContent = foundAt ? 'Shared results found ' + sharedDate.format(foundAt) : '';
   const comparison = compareListings(items);
-  const hideAmazon = hasAmazon && $('hide-amazon').checked;
-  const keep = item => !hideAmazon || !isAmazon(item);
+  const includeAmazon = $('include-amazon').checked;
+  const keep = item => includeAmazon || !isAmazon(item);
   const likely = comparison.likely.filter(keep);
   const similar = comparison.similar.filter(keep);
-  const range = listingRange(likely);
-  $('comparison-price').textContent = range ? range + ' asking' : 'Price unavailable';
-  $('comparison-count').textContent = likely.length === 1 ? '1 likely match' : likely.length ? likely.length + ' likely matches' : 'No likely matches with this filter';
+  const {range} = comparison;
+  $('comparison-price').textContent = range ? range + ' used asking' : 'Used price unavailable';
+  $('comparison-count').textContent = likely.length === 1 ? '1 likely match' : likely.length ? likely.length + ' likely matches' : 'No likely matches outside Amazon';
   $('list').replaceChildren(...likely.map(listingRow));
   $('similar-group').hidden = similar.length === 0;
   $('similar-list').replaceChildren(...similar.map(listingRow));
@@ -262,7 +284,7 @@ function listingRow(item) {
   }
   const info = document.createElement('small');
   const merchant = item.seller ? [item.seller,item.source].filter(Boolean).join(' on ') : item.source || 'Source unavailable';
-  info.textContent = merchant + ' · ' + (item.condition || 'Condition unavailable');
+  info.textContent = merchant + ' · ' + (item.condition || (isUsed(item) ? 'Used, per listing title' : 'Condition unavailable'));
   copy.append(title, info);
   if (isHttps(item.image)) {
     const image = document.createElement('img');

@@ -1,6 +1,6 @@
 # Thrift Lens
 
-A mobile web prototype for visual thrift finds. Open the rear camera, center an item, and hold it steady. The top visual match appears above the center guide. Tap it for the complete results and original listing links. Prices are asking prices when the provider supplies them. History keeps completed searches and their listings in the current browser. Camera frames are not stored in history.
+A mobile web prototype for visual thrift finds. Open the rear camera, center an item, and hold it steady. The top visual match appears above the center guide. Tap it for the complete results and original listing links. The camera card uses asking prices from likely non-Amazon matches identified as used. The comparison sheet lists used and resale offers first and can optionally include Amazon. History keeps completed searches and their listings in the current browser. Camera frames are not stored in history.
 
 ## Run locally
 
@@ -14,5 +14,6 @@ Use the Auto scan control to switch to Tap to scan. The guide disappears and tap
 ## Shared index
 
 The protected preview uses private Vercel Blob storage for recent U.S. matches. History includes an opt-in control for contributing new matches. The app stores a visual fingerprint, listing metadata, and the original lookup time. Shared entries are eligible for reuse for 24 hours and the index keeps up to 60 recent entries within a 512 KB limit. It works best with nearly identical views. Uncertain matches and storage errors fall back to SerpApi. Local runs continue to work without Blob credentials.
+
 
 
