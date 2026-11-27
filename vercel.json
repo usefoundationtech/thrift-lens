@@ -1,0 +1,8 @@
+{
+  "functions": {"api/preview.js": {"includeFiles": "index.html", "maxDuration": 40}},
+  "rewrites": [
+    {"source": "/", "destination": "/api/preview"},
+    {"source": "/status", "destination": "/api/preview?path=status"},
+    {"source": "/match", "destination": "/api/preview?path=match"}
+  ]
+}

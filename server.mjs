@@ -1,5 +1,6 @@
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
 const page = await readFile(new URL('./index.html', import.meta.url));
 const key = process.env.SERPAPI_KEY;
 const demo = process.env.DEMO === '1';
@@ -17,7 +18,7 @@ async function request(url, options) {
   return data;
 }
 
-createServer(async (req,res) => {
+export async function handleRequest(req,res) {
   const json = (status, value) => {
     res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'});
     res.end(JSON.stringify(value));
@@ -61,4 +62,9 @@ createServer(async (req,res) => {
   } finally {
     active--;
   }
-}).listen(process.env.PORT || 3000, () => console.log('Thrift Lens is listening.'));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  createServer(handleRequest).listen(process.env.PORT || 3000);
+}
+
