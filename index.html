@@ -5,43 +5,94 @@
 <meta name="theme-color" content="#171b17">
 <title>Thrift Lens</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#171b17;color:#f8f3e7;font:16px system-ui,sans-serif}main{max-width:680px;margin:auto;min-height:100dvh;display:flex;flex-direction:column;padding:20px;gap:16px}header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font:600 30px Georgia;margin:0}button,a{font:inherit}button{cursor:pointer;border:0;border-radius:100px;background:#d8ec99;color:#151b10;padding:12px 17px;font-weight:650}button[hidden], [hidden]{display:none!important}#view{position:relative;flex:1;min-height:55dvh;overflow:hidden;border-radius:24px;background:radial-gradient(ellipse at center,#3c4736,#202720 70%);border:1px solid #525b4e}video{width:100%;height:100%;position:absolute;object-fit:cover}#target{position:absolute;width:62%;height:47%;left:19%;top:28%;border:2px solid #e1eda4;border-radius:22px;box-shadow:0 0 0 200vmax #0003;pointer-events:none}#match{position:absolute;top:25%;left:50%;transform:translate(-50%,-100%);width:max-content;max-width:92%;text-align:left;border-radius:16px;box-shadow:0 6px 24px #0007}#match small{display:block;margin-top:4px}#status{margin:0;color:#e2e4cf;min-height:24px}dialog{color:#22291c;background:#f9f6e9;border:0;border-radius:24px;width:min(96vw,600px);max-height:75dvh;padding:20px}dialog::backdrop{background:#0009}dialog header{position:sticky;top:0;background:inherit}h2{font:600 25px Georgia;margin:0}ul{padding:0;list-style:none}li{border-bottom:1px solid #d8d6c9;padding:12px 0;display:flex;align-items:center;gap:12px}li img{width:56px;height:56px;object-fit:cover;border-radius:8px}li a{color:#234a27}li small{display:block;margin-top:4px}.muted{background:#333d30;color:#f6f1df}
+:root{color-scheme:dark;--base:#101815;--panel:#192520;--paper:#f2f2e7;--muted:#a7b6aa;--accent:#dbf598;--line:#ffffff1a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--base);color:var(--paper);font:15px system-ui,sans-serif}
+main{width:min(100%,640px);height:100dvh;min-height:470px;margin:auto;padding:max(16px,env(safe-area-inset-top)) 16px max(14px,env(safe-area-inset-bottom));display:grid;grid-template-rows:auto 1fr auto;gap:14px}
+header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:10px}
+h1,h2{margin:0;letter-spacing:-.045em}
+h1{font:700 clamp(25px,6vw,36px) Georgia,serif;letter-spacing:-.035em}
+button,a{font:inherit}
+button{cursor:pointer;border:1px solid transparent;border-radius:100px;background:var(--accent);color:#202819;padding:10px 14px;font-weight:700;min-height:44px}
+button:focus-visible,a:focus-visible{outline:2px solid #92ccff;outline-offset:3px}
+button:disabled{opacity:.55;cursor:wait}
+[hidden]{display:none!important}
+.secondary,.muted{border-color:var(--line);background:var(--panel);color:var(--paper)}
+#view{position:relative;isolation:isolate;min-height:0;overflow:hidden;border-radius:28px;background:radial-gradient(ellipse at 50% 56%,#354838,#1b2a22 48%,#111b16 84%);border:1px solid #ffffff26;box-shadow:0 20px 64px #0004}
+video{width:100%;height:100%;position:absolute;object-fit:cover;inset:0}
+#target{position:absolute;width:62%;height:47%;left:19%;top:28%;border:1px solid #f1ffd047;border-radius:23px;box-shadow:0 0 0 200vmax #0c18163d;pointer-events:none}
+#target i{position:absolute;width:26px;height:26px;border:3px solid var(--accent);border-radius:12px 0 0; border-right:0;border-bottom:0;top:-1px;left:-1px}
+#target i:nth-child(2){left:auto;right:-1px;transform:rotate(90deg)}
+#target i:nth-child(3){left:auto;top:auto;right:-1px;bottom:-1px;transform:rotate(180deg)}
+#target i:nth-child(4){top:auto;bottom:-1px;transform:rotate(270deg)}
+#match{position:absolute;top:25%;left:50%;transform:translate(-50%,-100%);width:min(87%,400px);min-height:58px;padding:11px 42px 11px 15px;text-align:left;border-radius:16px;box-shadow:0 8px 28px #0008;background:#e8f8bd;color:#1b2b18}
+#match::after{content:'›';position:absolute;right:16px;top:50%;transform:translateY(-50%);font-size:28px}
+.match-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.2}
+#match small{display:block;margin-top:4px;color:#3a5231;font-size:12px}
+#status{margin:0;color:var(--muted);font-size:13px;line-height:1.35}
+footer{min-height:32px;padding:0 4px}
+dialog{position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,640px);max-width:none;max-height:82dvh;overflow:auto;border:1px solid var(--line);border-bottom:0;border-radius:26px 26px 0 0;background:var(--panel);color:var(--paper);padding:0 18px max(env(safe-area-inset-bottom),18px);box-shadow:0 -22px 80px #0008}
+dialog::backdrop{background:#080e0bbb;backdrop-filter:blur(4px)}
+dialog header{position:sticky;top:0;z-index:1;background:inherit;padding:16px 0 12px;border-bottom:1px solid var(--line)}
+h2{font:700 26px Georgia,serif}
+ul{padding:0;margin:0;list-style:none}
+li{border-bottom:1px solid var(--line);padding:13px 0;display:flex;align-items:center;gap:12px}
+li img{width:58px;height:58px;object-fit:cover;border-radius:10px;background:var(--base)}
+li a{color:var(--paper);font-weight:600;text-underline-offset:3px}
+li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
+.history-entry{width:100%;background:none;text-align:left;color:var(--paper);border-radius:0;padding:0 16px 0 0}
+.history-entry small{font-weight:400}
+@media(max-height:540px){main{gap:8px;padding:8px 12px}#match{top:27%;padding-block:8px}}
 </style>
 <main>
-<header><h1>Thrift Lens</h1><button id="camera">Open camera</button></header>
+<header><h1>Thrift Lens</h1><nav aria-label="Viewfinder controls"><button class="secondary" id="history-button">History</button><button id="camera">Open camera</button></nav></header>
 <section id="view" aria-label="Camera viewfinder">
 <video id="video" autoplay playsinline muted hidden></video>
-<div id="target"></div>
+<div id="target" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <button id="match" hidden></button>
 </section>
 <footer><p id="status" role="status">Center an item to find visual matches.</p><button class="muted" id="sample" hidden>Try demo</button></footer>
 </main>
 <dialog id="results"><header><h2>Visual matches</h2><form method="dialog"><button>Close</button></form></header><ul id="list"></ul></dialog>
+<dialog id="history"><header><h2>Search history</h2><form method="dialog"><button class="secondary">Close</button></form></header><p id="history-empty">Completed searches will appear here.</p><ul id="history-list"></ul></dialog>
 <script>
 const $ = id => document.getElementById(id);
 const video = $('video'), camera = $('camera'), match = $('match'), results = $('results');
 const canvas = document.createElement('canvas');
 const maxCropEdge = 384;
+const historyKey = "thrift-lens-history-v1";
+const history = $("history");
+const recentMatches = [];
+let historyEntries = [];
+try { historyEntries = JSON.parse(localStorage.getItem(historyKey)) ?? []; } catch {}
+if (!Array.isArray(historyEntries)) historyEntries = [];
 const context = canvas.getContext('2d', {willReadFrequently:true});
 const comparison = document.createElement('canvas');
 comparison.width = 20;
 comparison.height = 15;
 const comparisonContext = comparison.getContext('2d', {willReadFrequently:true});
-let stream, opening = false, session = 0, prior, searched, stable = 0, lookup, retryAfter = 0;
+let stream, opening = false, session = 0, anchor, stableSince = 0, searched, lookup, retryAfter = 0;
 const say = message => { $('status').textContent = message; };
 const isHttps = value => typeof value === 'string' && value.startsWith('https://');
 
 function showMatches(items) {
   if (!items.length) {
-    match.hidden = true;
     say('No U.S. visual matches. Try another angle.');
     return;
   }
   const top = items[0];
   const detail = document.createElement('small');
   detail.textContent = top.price ? 'Likely match · ' + top.price + ' asking' : 'Likely match · Price unavailable';
-  match.replaceChildren(document.createTextNode(top.title), detail);
+  const title = document.createElement('span');
+  title.className = 'match-title';
+  title.textContent = top.title;
+  match.replaceChildren(title, detail);
   match.hidden = false;
+  renderResults(items);
+  say(items.length === 1 ? '1 visual match' : items.length + ' visual matches');
+}
+
+function renderResults(items) {
   $('list').replaceChildren(...items.map(item => {
     const row = document.createElement('li');
     const copy = document.createElement('div');
@@ -65,9 +116,45 @@ function showMatches(items) {
     row.append(copy);
     return row;
   }));
-  say(items.length === 1 ? '1 visual match' : items.length + ' visual matches');
 }
-match.onclick = () => results.showModal();
+let currentMatches = [];
+match.onclick = () => {
+  renderResults(currentMatches);
+  results.showModal();
+};
+
+function saveHistory(items) {
+  historyEntries.unshift({date:Date.now(), matches:items});
+  try {
+    localStorage.setItem(historyKey,JSON.stringify(historyEntries));
+  } catch {
+    say('Device storage is full. This scan is available until you close the page.');
+  }
+}
+
+$('history-button').onclick = () => {
+  $('history-empty').hidden = historyEntries.length > 0;
+  const dateFormat = new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeStyle:'short'});
+  $('history-list').replaceChildren(...historyEntries.map(entry => {
+    const row = document.createElement('li');
+    const button = document.createElement('button');
+    const detail = document.createElement('small');
+    const top = entry.matches[0];
+    button.className = 'history-entry';
+    button.textContent = top?.title ?? 'No U.S. visual matches';
+    detail.textContent = [dateFormat.format(entry.date),top?.price].filter(Boolean).join(' · ');
+    button.append(detail);
+    button.disabled = !entry.matches.length;
+    button.onclick = () => {
+      history.close();
+      renderResults(entry.matches);
+      results.showModal();
+    };
+    row.append(button);
+    return row;
+  }));
+  history.showModal();
+};
 
 function difference(first, second) {
   if (!first || !second) return Infinity;
@@ -78,7 +165,7 @@ function difference(first, second) {
   return total / (first.length * .75);
 }
 
-async function search(currentSession) {
+async function search(currentSession, signature) {
   lookup?.abort();
   const controller = new AbortController();
   lookup = controller;
@@ -90,7 +177,17 @@ async function search(currentSession) {
     const response = await fetch('/match',{method:'POST',headers:{'Content-Type':'image/jpeg'},body:crop,signal:controller.signal});
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
-    if (lookup === controller && session === currentSession) showMatches(data.matches);
+    if (lookup === controller && session === currentSession) {
+      if (data.matches.length) {
+        currentMatches = data.matches;
+        if (signature) {
+          recentMatches.unshift({signature,matches:data.matches});
+          if (recentMatches.length > 12) recentMatches.pop();
+        }
+      }
+      showMatches(data.matches);
+      if (signature) saveHistory(data.matches);
+    }
   } catch (error) {
     if (!controller.signal.aborted && session === currentSession) {
       retryAfter = Date.now() + 10000;
@@ -103,7 +200,10 @@ async function search(currentSession) {
 }
 
 setInterval(() => {
-  if (!stream || document.hidden || results.open || video.readyState < 2) return;
+  if (!stream || document.hidden || results.open || history.open || video.readyState < 2) {
+    anchor = undefined;
+    return;
+  }
   const box = $('view').getBoundingClientRect();
   const scale = Math.max(box.width/video.videoWidth,box.height/video.videoHeight);
   const width = box.width*.62/scale, height = box.height*.47/scale;
@@ -111,16 +211,29 @@ setInterval(() => {
   const top = (video.videoHeight-height)/2 + box.height*.015/scale;
   comparisonContext.drawImage(video,left,top,width,height,0,0,20,15);
   const pixels = comparisonContext.getImageData(0,0,20,15).data;
-  stable = difference(prior,pixels) < 6 ? stable+1 : 0;
-  prior = pixels;
-  if (stable >= 3 && difference(searched,pixels) >= 20 && Date.now() >= retryAfter) {
-    const cropScale = Math.min(1, maxCropEdge/Math.max(width,height));
-    canvas.width = Math.max(1,Math.round(width*cropScale));
-    canvas.height = Math.max(1,Math.round(height*cropScale));
-    context.drawImage(video,left,top,width,height,0,0,canvas.width,canvas.height);
-    searched = pixels;
-    search(session);
+  const now = Date.now();
+  if (difference(anchor,pixels) > 9) {
+    anchor = pixels;
+    stableSince = now;
   }
+  const elapsed = now - stableSince;
+  if (elapsed < (searched ? 700 : 325) || difference(searched,pixels) < 28 || now < retryAfter) return;
+  searched = pixels;
+
+  const cached = recentMatches.find(entry => difference(entry.signature,pixels) < 5);
+  if (cached) {
+    lookup?.abort();
+    lookup = undefined;
+    currentMatches = cached.matches;
+    showMatches(cached.matches);
+    saveHistory(cached.matches);
+    return;
+  }
+  const cropScale = Math.min(1, maxCropEdge/Math.max(width,height));
+  canvas.width = Math.max(1,Math.round(width*cropScale));
+  canvas.height = Math.max(1,Math.round(height*cropScale));
+  context.drawImage(video,left,top,width,height,0,0,canvas.width,canvas.height);
+  search(session,pixels);
 },125);
 
 function stopCamera() {
@@ -132,8 +245,9 @@ function stopCamera() {
   video.srcObject = null;
   video.hidden = true;
   match.hidden = true;
-  prior = searched = undefined;
-  stable = 0;
+  anchor = searched = undefined;
+  stableSince = 0;
+  recentMatches.length = 0;
   camera.textContent = 'Open camera';
 }
 camera.onclick = async () => {
