@@ -109,7 +109,8 @@ export async function handleRequest(req,res) {
     const upload = await request('https://serpapi.com/image',{method:'POST',body:form},signal);
     const searchStarted = performance.now();
     if (!upload.image_id) throw new Error('Upload failed');
-    const query = new URLSearchParams({engine:'google_lens',type:'visual_matches',hl:'en',country:'us',image_id:upload.image_id,api_key:key});
+    const query = new URLSearchParams({engine:'google_lens',type:'visual_matches',hl:'en',country:'us',image_id:upload.image_id,api_key:key,
+      json_restrictor:'error,visual_matches[].{title,source,link,thumbnail,condition,price.{value,currency}}'});
     const result = await request('https://serpapi.com/search.json?'+query,undefined,signal);
     const searchFinished = performance.now();
     res.setHeader('Server-Timing', 'image-upload;dur=' + Math.round(searchStarted-uploadStarted) + ', lens;dur=' + Math.round(searchFinished-searchStarted));

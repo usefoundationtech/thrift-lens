@@ -31,6 +31,9 @@ video{width:100%;height:100%;position:absolute;object-fit:cover;inset:0}
 #match small{display:block;margin-top:4px;color:#3a5231;font-size:12px}
 #scan-mode{flex-shrink:0;font-size:13px;min-width:108px}
 #tap-surface{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;border-radius:0;background:transparent;touch-action:manipulation}
+#scan-outline{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 0 6px #dbf5987a);animation:trace-in .22s ease-out}
+@keyframes trace-in{from{opacity:.25}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){#scan-outline{animation:none}}
 #tap-marker{position:absolute;pointer-events:none;width:40px;height:40px;border:2px solid var(--accent);border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 5px #10181566}
 #status{margin:0;color:var(--muted);font-size:13px;line-height:1.35}
 footer{min-height:32px;padding:0 4px}
@@ -67,6 +70,7 @@ li small,#history-empty{display:block;margin-top:5px;color:var(--muted)}
 <video id="video" autoplay playsinline muted hidden></video>
 <div id="target" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <button id="tap-surface" aria-label="Scan item in camera view" hidden></button>
+<canvas id="scan-outline" aria-hidden="true" hidden></canvas>
 <div id="tap-marker" aria-hidden="true" hidden></div>
 <button id="match" hidden></button>
 </section>
@@ -82,6 +86,12 @@ const video = $('video'), camera = $('camera'), match = $('match'), results = $(
 const canvas = document.createElement('canvas');
 const maxCropEdge = 384;
 const tapSurface = $("tap-surface"), tapMarker = $("tap-marker"), modeButton = $("scan-mode");
+const outline = $('scan-outline');
+const detection = document.createElement('canvas');
+const grid = 72;
+detection.width = detection.height = grid;
+const detectionContext = detection.getContext('2d',{willReadFrequently:true});
+let outlineTimer, pendingScan;
 let autoScan = true;
 try { autoScan = localStorage.getItem("thrift-lens-mode") !== "tap"; } catch {}
 const historyKey = "thrift-lens-history-v1";
@@ -278,10 +288,11 @@ function difference(first, second) {
   return total / (first.length * .75);
 }
 
-async function search(currentSession, signature, hint) {
+async function search(currentSession, signature, hint, cropAspect) {
   lookup?.abort();
   const controller = new AbortController();
   lookup = controller;
+  pendingScan = {signature,cropAspect};
   if (!match.hidden) match.querySelector('small').textContent = 'Previous match';
   say(hint ? 'Searching… ' + hint : 'Finding visual matches…');
   try {
@@ -296,7 +307,7 @@ async function search(currentSession, signature, hint) {
         currentMatches = data.matches;
         currentFoundAt = foundAt;
         if (signature) {
-          recentMatches.unshift({signature,matches:data.matches,foundAt});
+          recentMatches.unshift({signature,cropAspect,matches:data.matches,foundAt});
           if (recentMatches.length > 12) recentMatches.pop();
         }
       }
@@ -310,7 +321,10 @@ async function search(currentSession, signature, hint) {
       say(error.message);
     }
   } finally {
-    if (lookup === controller) lookup = undefined;
+    if (lookup === controller) {
+      lookup = undefined;
+      pendingScan = undefined;
+    }
   }
 }
 
@@ -339,6 +353,107 @@ function prepareUpload(crop) {
   context.drawImage(video,...crop,0,0,canvas.width,canvas.height);
 }
 
+function scanCrop(crop, signature, hint) {
+  const cropAspect = crop[2]/crop[3];
+  const sameView = entry => entry && Math.abs(Math.log(cropAspect/entry.cropAspect)) < .12 &&
+    difference(entry.signature,signature) < 5;
+  if (lookup && sameView(pendingScan)) return;
+  const cached = recentMatches.find(sameView);
+  if (cached) {
+    lookup?.abort();
+    lookup = pendingScan = undefined;
+    currentMatches = cached.matches;
+    currentFoundAt = cached.foundAt;
+    showMatches(cached.matches,undefined,cached.foundAt);
+    saveHistory(cached.matches,cached.foundAt);
+    return;
+  }
+  prepareUpload(crop);
+  search(session,signature,hint,cropAspect);
+}
+
+function cellDistance(data, index, pixel) {
+  const offset = index*4;
+  return (Math.abs(data[offset]-pixel[0])+Math.abs(data[offset+1]-pixel[1])+Math.abs(data[offset+2]-pixel[2]))/3;
+}
+
+function traceObject(data, size, x, y) {
+  const seed = Math.min(size-1,Math.floor(y*size))*size + Math.min(size-1,Math.floor(x*size));
+  const seedColor = data.subarray(seed*4,seed*4+3);
+  const mask = new Uint8Array(size*size);
+  const queue = [seed];
+  mask[seed] = 1;
+  let left = size, top = size, right = 0, bottom = 0;
+  for (let head = 0; head < queue.length; head++) {
+    const index = queue[head], row = Math.floor(index/size), column = index%size;
+    left = Math.min(left,column); right = Math.max(right,column);
+    top = Math.min(top,row); bottom = Math.max(bottom,row);
+    const neighbors = [
+      column > 0 ? index-1 : -1, column+1 < size ? index+1 : -1,
+      row > 0 ? index-size : -1, row+1 < size ? index+size : -1
+    ];
+    for (const neighbor of neighbors) {
+      if (neighbor < 0 || mask[neighbor] || cellDistance(data,neighbor,seedColor) > 34) continue;
+      if (cellDistance(data,neighbor,data.subarray(index*4,index*4+3)) > 32) continue;
+      mask[neighbor] = 1;
+      queue.push(neighbor);
+    }
+  }
+  const width = right-left+1, height = bottom-top+1;
+  const area = width*height;
+  if (left < 1 || top < 1 || right >= size-1 || bottom >= size-1 ||
+      width < size*.13 || height < size*.13 || area > size*size*.68 ||
+      queue.length < area*.48 || queue.length < size*size*.025) return null;
+
+  const edges = [];
+  let gradient = 0;
+  for (const index of queue) {
+    const row = Math.floor(index/size), c = index%size;
+    const r = row+1, next = c+1;
+    const pixel = data.subarray(index*4,index*4+3);
+    const sides = [
+      [index-size,c,row,next,row],[index+1,next,row,next,r],
+      [index+size,next,r,c,r],[index-1,c,r,c,row]
+    ];
+    for (const [neighbor,x1,y1,x2,y2] of sides) {
+      if (mask[neighbor]) continue;
+      gradient += cellDistance(data,neighbor,pixel);
+      edges.push([x1/size,y1/size,x2/size,y2/size]);
+    }
+  }
+  if (gradient/edges.length < 25) return null;
+  const padX = Math.max(2,Math.round(width*.11)), padY = Math.max(2,Math.round(height*.11));
+  const x1 = Math.max(0,left-padX), x2 = Math.min(size,right+1+padX);
+  const y1 = Math.max(0,top-padY), y2 = Math.min(size,bottom+1+padY);
+  return {edges,bounds:[x1/size,y1/size,(x2-x1)/size,(y2-y1)/size]};
+}
+
+function drawScanOutline(crop, visible, object) {
+  const box = $('view').getBoundingClientRect();
+  outline.width = Math.round(box.width);
+  outline.height = Math.round(box.height);
+  const drawing = outline.getContext('2d');
+  drawing.strokeStyle = '#dbf598';
+  drawing.lineWidth = 2.5;
+  drawing.lineCap = 'round';
+  drawing.beginPath();
+  if (object) {
+    for (const [x1,y1,x2,y2] of object.edges) {
+      drawing.moveTo(x1*outline.width,y1*outline.height);
+      drawing.lineTo(x2*outline.width,y2*outline.height);
+    }
+  } else {
+    const [left,top,width,height] = crop;
+    drawing.setLineDash([6,6]);
+    drawing.rect((left-visible[0])/visible[2]*outline.width,(top-visible[1])/visible[3]*outline.height,
+      width/visible[2]*outline.width,height/visible[3]*outline.height);
+  }
+  drawing.stroke();
+  outline.hidden = false;
+  clearTimeout(outlineTimer);
+  outlineTimer = setTimeout(() => { outline.hidden = true; tapMarker.hidden = true; },2000);
+}
+
 function framingHint(pixels, x, y) {
   if (x < .14 || x > .86 || y < .12 || y > .88) {
     return 'If the item is cut off, move farther back and tap near its center.';
@@ -365,6 +480,8 @@ function updateMode() {
   $('target').hidden = !autoScan;
   tapSurface.hidden = autoScan || !stream;
   tapMarker.hidden = true;
+  outline.hidden = true;
+  clearTimeout(outlineTimer);
 }
 
 modeButton.onclick = () => {
@@ -391,10 +508,17 @@ tapSurface.onclick = event => {
   tapMarker.style.left = (x*100)+'%';
   tapMarker.style.top = (y*100)+'%';
   tapMarker.hidden = false;
-  const crop = cropAt(x,y,.65,.52);
+  const visible = cropAt(.5,.5,1,1);
+  detectionContext.drawImage(video,...visible,0,0,grid,grid);
+  const object = traceObject(detectionContext.getImageData(0,0,grid,grid).data,grid,x,y);
+  let crop = cropAt(x,y,.65,.52);
+  if (object) {
+    const [left,top,width,height] = object.bounds;
+    crop = [visible[0]+left*visible[2],visible[1]+top*visible[3],width*visible[2],height*visible[3]];
+  }
+  drawScanOutline(crop,visible,object);
   const pixels = signatureFor(crop);
-  prepareUpload(crop);
-  search(session,pixels,framingHint(pixels,x,y));
+  scanCrop(crop,pixels,object ? undefined : framingHint(pixels,x,y));
 };
 updateMode();
 
@@ -414,18 +538,7 @@ setInterval(() => {
   if (elapsed < (searched ? 700 : 325) || difference(searched,pixels) < 28 || now < retryAfter) return;
   searched = pixels;
 
-  const cached = recentMatches.find(entry => difference(entry.signature,pixels) < 5);
-  if (cached) {
-    lookup?.abort();
-    lookup = undefined;
-    currentMatches = cached.matches;
-    currentFoundAt = cached.foundAt;
-    showMatches(cached.matches,undefined,cached.foundAt);
-    saveHistory(cached.matches,cached.foundAt);
-    return;
-  }
-  prepareUpload(crop);
-  search(session,pixels);
+  scanCrop(crop,pixels);
 },125);
 
 function stopCamera() {
